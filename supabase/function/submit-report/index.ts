@@ -16,6 +16,26 @@ type Body = {
 
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 
+const notifyTeam = async (type: string, text: string) => {
+  const token = Deno.env.get("TG_TOKEN");
+  const chat = Deno.env.get("TG_CHAT");
+  if (!token || !chat) {
+    console.error("telegram_notification_not_configured");
+    return;
+  }
+
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chat, text: `Нове звернення (${type}): ${text.slice(0, 300)}` }),
+    });
+    if (!response.ok) console.error("telegram_notification_error", response.status);
+  } catch (error) {
+    console.error("telegram_notification_error", error);
+  }
+};
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders(req) });
   if (req.method !== "POST") return json(req, { error: "method_not_allowed" }, 405);
@@ -50,6 +70,7 @@ Deno.serve(async (req) => {
       console.error("insert_report_error", error.code);
       return json(req, { error: "server_error" }, 500);
     }
+    await notifyTeam(type, text);
     return json(req, { ok: true });
   }
 
@@ -66,6 +87,7 @@ Deno.serve(async (req) => {
       console.error("insert_feedback_error", error.code);
       return json(req, { error: "server_error" }, 500);
     }
+    await notifyTeam(type, text);
     return json(req, { ok: true });
   }
 
