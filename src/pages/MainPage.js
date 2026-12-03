@@ -52,11 +52,11 @@ const COOLDOWN_MS = 45000;
 const MIN_FILL_MS = 2000;
 
 const Security = {
-  // Очищення тексту від HTML-тегів, керуючих символів та зайвих пробілів
-  sanitize(value, maxLen = 1500) {
+sanitize(value, maxLen = 1500) {
     if (typeof value !== 'string') return '';
     return value
       .replace(/[<>]/g, '')
+      // eslint-disable-next-line no-control-regex
       .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
       .replace(/\s{3,}/g, '  ')
       .trim()
