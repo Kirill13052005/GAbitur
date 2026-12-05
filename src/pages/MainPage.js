@@ -9,6 +9,7 @@ const Analytics = React.lazy(() => import('@vercel/analytics/react').then((m) =>
 const supabaseUrl = process.env.REACT_APP_SUPABASE_URL || 'https://kecltjjcdobidhigmhfd.supabase.co';
 const supabaseKey = process.env.REACT_APP_SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_9mjyl5UWYQThAxr5gpO28g_Onhjp29N';
 const SUPPORT_EMAIL = 'support@abiturient-plus.ua';
+const PLATFORM_REVIEW_MARKER = 'Платформа «Абітурієнт+»';
 
 let supabasePromise = null;
 const getSupabase = () => {
@@ -52,7 +53,7 @@ const COOLDOWN_MS = 45000;
 const MIN_FILL_MS = 2000;
 
 const Security = {
-sanitize(value, maxLen = 1500) {
+  sanitize(value, maxLen = 1500) {
     if (typeof value !== 'string') return '';
     return value
       .replace(/[<>]/g, '')
@@ -109,11 +110,14 @@ sanitize(value, maxLen = 1500) {
    3. УПОРЯДКОВАНЕ СХОВИЩЕ ДАНИХ ТА АВТОМАТИЗАЦІЯ (БЕЗ ТГ-БОТІВ)
    ============================================================ */
 const STORAGE_KEYS = {
-  reviews: 'abit_reviews_v2',
+  legacyReviews: 'abit_reviews_v2',
+  uniReviews: 'abit_uni_reviews_v3',
+  platformReviews: 'abit_platform_reviews_v3',
   submissions: 'abit_submissions_v2',
   favorites: 'abit_favorites_v2',
   draftFb: 'abit_draft_fb_v2',
-  draftSurvey: 'abit_draft_survey_v2',
+  draftUniReview: 'abit_draft_uni_review_v3',
+  draftSurvey: 'abit_draft_platform_survey_v3',
   quickFb: 'abit_quick_fb_v2'
 };
 
@@ -186,6 +190,66 @@ const DataStore = {
 };
 
 /* ============================================================
+   API ДЛЯ ВІДГУКІВ ПРО ПЛАТФОРМУ (SUPABASE)
+   ============================================================ */
+const PlatformReviewsAPI = {
+  async fetchAll() {
+    const supabase = await getSupabase();
+    const { data, error } = await supabase
+      .from('platform_reviews')
+      .select('id, name, role, rating, tags, text, created_at')
+      .order('created_at', { ascending: false })
+      .limit(100);
+
+    if (error) throw error;
+
+    return (data || []).map((row) => ({
+      id: row.id,
+      name: row.name,
+      role: row.role || 'Користувач платформи',
+      rating: Number(row.rating) || 5,
+      tags: Array.isArray(row.tags) ? row.tags : [],
+      text: row.text,
+      date: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
+      synced: true
+    }));
+  },
+
+  async create(review, surveyMeta = null) {
+    const supabase = await getSupabase();
+    const payload = {
+      name: Security.sanitize(review.name || 'Анонім', 80),
+      role: Security.sanitize(review.role || 'Абітурієнт', 80),
+      rating: Math.min(5, Math.max(1, Number(review.rating) || 5)),
+      tags: Array.isArray(review.tags)
+        ? review.tags.map((t) => Security.sanitize(t, 60)).filter(Boolean).slice(0, 7)
+        : [],
+      text: Security.sanitize(review.text, 1500),
+      survey_data: surveyMeta
+    };
+
+    const { data, error } = await supabase
+      .from('platform_reviews')
+      .insert([payload])
+      .select('id, name, role, rating, tags, text, created_at')
+      .single();
+
+    if (error) throw error;
+
+    return {
+      id: data.id,
+      name: data.name,
+      role: data.role,
+      rating: Number(data.rating),
+      tags: Array.isArray(data.tags) ? data.tags : [],
+      text: data.text,
+      date: new Date(data.created_at).getTime(),
+      synced: true
+    };
+  }
+};
+
+/* ============================================================
    4. ДАНІ ПЛАТФОРМИ «АБІТУРІЄНТ +»
    ============================================================ */
 const CATS = { all: 'Всі напрямки', tech: 'IT / Tech', law: 'Право', med: 'Медицина', business: 'Бізнес', design: 'Креатив' };
@@ -211,17 +275,76 @@ const COURSES = [
   { id: 'bus1', cat: 'business', icon: '🚀', title: 'Project Management', spec: 'Менеджмент', desc: 'Курс для майбутніх PM-ів. Ідеально для швидкого старту в ІТ нетехнічним фахівцям.', mods: [['Бізнес-моделі', '2 тижні', 'Canvas.'], ['Agile & Scrum', '3 тижні', 'Спринти, таски.'], ['Soft Skills', '2 тижні', 'Комунікація.']] }
 ];
 
-const INITIAL_REVIEWS = [
-  { id: 'init-1', name: 'Олександр', uni: 'Технічний університет', faculty: 'Факультет комп\'ютерних наук', course: '4 курс (випускник бакалаврату)', tags: ['Електронний відкритий журнал', 'Здача робіт на GitHub', 'Анонімне оцінювання викладачів'], text: 'Жодного натяку на побори, оцінювання суворо за проєктами. Всі лабораторні здаються через GitHub, а бали виставляються у відкритому електронному журналі. Викладачі самі працюють в IT-компаніях і вимагають лише реальних навичок, а не зазубреної теорії з конспекту.', rating: 5, date: Date.now() - 1000000 },
-  { id: 'init-2', name: 'Марія', uni: 'Юридичний університет', faculty: 'Інститут права', course: '3 курс', tags: ['Прозора рейтингова система', 'Комісія з доброчесності', 'Судові мут-корти без преференцій'], text: 'Прозора рейтингова система, боялася корупції, але тут все чесно. Кожен бал рахується в особистому кабінеті студента. Студентська рада реально захищає права студентів, а анонімні скриньки та комісія з академічної доброчесності оперативно розбирають будь-які скарги. Хто вчиться — той має стипендію.', rating: 5, date: Date.now() - 5000000 },
-  { id: 'init-3', name: 'Дмитро', uni: 'Політехнічний університет', faculty: 'Факультет інформатики та обчислювальної техніки', course: '2 курс', tags: ['Автоматична перевірка тестів', 'Відкриті силабуси'], text: 'Сесія прозора, екзамени письмові з автоматичною перевіркою. Іноді бракує практики, але жодного разу не стикався з вимаганням грошей.', rating: 4, date: Date.now() - 9000000 },
-  { id: 'init-4', name: 'Софія', uni: 'Приватний університет', faculty: 'Факультет прикладних наук', course: '3 курс', tags: ['Кодекс академічної честі', 'Менторство від випускників'], text: 'Кодекс честі підписують усі — і студенти, і викладачі. Списування тут просто не прийнято, а викладачі завжди пояснюють оцінки.', rating: 5, date: Date.now() - 12000000 }
+// ОКРЕМІ ПОЧАТКОВІ ВІДГУКИ ПРО ЗВО
+const INITIAL_UNI_REVIEWS = [
+  { id: 'uni-init-1', name: 'Олександр', uni: 'Технічний університет', faculty: 'Факультет комп\'ютерних наук', course: '4 курс (випускник бакалаврату)', tags: ['Електронний відкритий журнал', 'Здача робіт на GitHub', 'Анонімне оцінювання викладачів'], text: 'Жодного натяку на побори, оцінювання суворо за проєктами. Всі лабораторні здаються через GitHub, а бали виставляються у відкритому електронному журналі. Викладачі самі працюють в IT-компаніях і вимагають лише реальних навичок, а не зазубреної теорії з конспекту.', rating: 5, date: Date.now() - 1000000 },
+  { id: 'uni-init-2', name: 'Марія', uni: 'Юридичний університет', faculty: 'Інститут права', course: '3 курс', tags: ['Прозора рейтингова система', 'Комісія з доброчесності', 'Судові мут-корти без преференцій'], text: 'Прозора рейтингова система, боялася корупції, але тут все чесно. Кожен бал рахується в особистому кабінеті студента. Студентська рада реально захищає права студентів, а анонімні скриньки та комісія з академічної доброчесності оперативно розбирають будь-які скарги. Хто вчиться — той має стипендію.', rating: 5, date: Date.now() - 5000000 },
+  { id: 'uni-init-3', name: 'Дмитро', uni: 'Політехнічний університет', faculty: 'Факультет інформатики та обчислювальної техніки', course: '2 курс', tags: ['Автоматична перевірка тестів', 'Відкриті силабуси'], text: 'Сесія прозора, екзамени письмові з автоматичною перевіркою. Іноді бракує практики, але жодного разу не стикався з вимаганням грошей.', rating: 4, date: Date.now() - 9000000 },
+  { id: 'uni-init-4', name: 'Софія', uni: 'Приватний університет', faculty: 'Факультет прикладних наук', course: '3 курс', tags: ['Кодекс академічної честі', 'Менторство від випускників'], text: 'Кодекс честі підписують усі — і студенти, і викладачі. Списування тут просто не прийнято, а викладачі завжди пояснюють оцінки.', rating: 5, date: Date.now() - 12000000 }
+];
+
+// ОКРЕМІ ПОЧАТКОВІ ВІДГУКИ ПРО ПЛАТФОРМУ «АБІТУРІЄНТ+»
+const INITIAL_PLATFORM_REVIEWS = [
+  { id: 'plat-init-1', name: 'Анна', role: 'Абітурієнтка, 11 клас', tags: ['Відеовізитки професій', 'Зручний інтерфейс', 'Силабуси курсів'], text: 'Довго вагалася між правом і проєктним менеджментом. Короткі відеовізитки та силабуси на «Абітурієнт+» допомогли зрозуміти реальні задачі кожної професії без зайвої води.', rating: 5, date: Date.now() - 2200000 },
+  { id: 'plat-init-2', name: 'Ігор', role: 'Світчер (перехід в IT)', tags: ['AI-ментор Харік', 'Обрані професії', 'Швидкий пошук'], text: 'Дуже зручно, що платформа підходить не лише школярам, а й дорослим. Зберіг у «Обрані» кібербезпеку та Software Engineering, а Харік допоміг одразу відкрити потрібний силабус.', rating: 5, date: Date.now() - 6400000 },
+  { id: 'plat-init-3', name: 'Олена', role: 'Мама абітурієнта', tags: ['Розділ про доброчесність', 'Зрозуміла навігація'], text: 'Окремий плюс за чесні відгуки про ЗВО без цензури. Разом із сином переглянули реальний досвід студентів і зрозуміли, на що звертати увагу при виборі факультету.', rating: 5, date: Date.now() - 10500000 },
+  { id: 'plat-init-4', name: 'Максим', role: 'Студент 1 курсу', tags: ['Мобільна версія', 'Безкоштовний доступ'], text: 'Сайт швидко працює зі смартфона, нічого не зависає. Хотілося б ще більше професій із креативного напрямку, але вже зараз платформа дуже корисна.', rating: 4, date: Date.now() - 14000000 }
+];
+
+// Зливає списки відгуків без дублів (за id та за парою «ім'я|текст»). Раніші списки мають пріоритет.
+const mergePlatformReviews = (...lists) => {
+  const seenIds = new Set();
+  const seenText = new Set();
+  const out = [];
+  lists.forEach((list) => {
+    (Array.isArray(list) ? list : []).forEach((r) => {
+      if (!r) return;
+      const idKey = String(r.id);
+      const textKey = `${r.name}|${r.text}`;
+      if (seenIds.has(idKey) || seenText.has(textKey)) return;
+      seenIds.add(idKey);
+      seenText.add(textKey);
+      out.push(r);
+    });
+  });
+  return out;
+};
+
+// Локальний кеш: без стартових відгуків (вони додаються при ініціалізації стейту),
+// а невідправлені в БД відгуки мають пріоритет, щоб не втратитись через ліміт.
+const persistPlatformReviewsLocally = (list) => {
+  const initialIds = new Set(INITIAL_PLATFORM_REVIEWS.map((r) => String(r.id)));
+  const own = list.filter((r) => !initialIds.has(String(r.id)));
+  const unsynced = own.filter((r) => r.synced === false);
+  const rest = own.filter((r) => r.synced !== false);
+  DataStore.write(STORAGE_KEYS.platformReviews, [...unsynced, ...rest].slice(0, 30));
+};
+
+const UNI_TAG_OPTIONS = [
+  'Прозора рейтингова система',
+  'Електронний відкритий журнал',
+  'Комісія з доброчесності',
+  'Відкриті силабуси',
+  'Автоматична перевірка тестів',
+  'Жодних поборів',
+  'Актуальна практика'
+];
+
+const PLATFORM_TAG_OPTIONS = [
+  'Відеовізитки професій',
+  'AI-ментор Харік',
+  'Силабуси курсів',
+  'Зручний інтерфейс',
+  'Мобільна версія',
+  'Відгуки про ЗВО',
+  'Безкоштовний доступ'
 ];
 
 const FAQS = [
+  { q: 'Чим відрізняються відгуки про ЗВО та відгуки про платформу?', a: 'Відгуки про ЗВО стосуються конкретних університетів, факультетів, викладачів та академічної доброчесності. Відгуки про платформу присвячені саме роботі сервісу «Абітурієнт+»: відеовізиткам, зручності сайту, силабусам і AI-ментору Харіку.' },
   { q: 'Як захищена платформа від спаму та фейкових заявок?', a: 'Усі форми мають багаторівневий антиспам-захист (перевірка полів, приховані пастки для ботів, математичне підтвердження та обмеження частоти відправки). При цьому відгуки публікуються відкрито, без авто-модерації та цензури.' },
   { q: 'Для кого створена платформа «Абітурієнт +»?', a: 'Платформа об\'єднує школярів (подолання невизначеності), шукачів роботи та дорослих, які вирішили змінити професію (світчерів).' },
-  { q: 'Чи зберігаються мої обрані професії та чернетки форм?', a: 'Так! Обрані професії, чернетки опитування та історія ваших звернень автоматично зберігаються у вашому браузері, щоб ви не втратили дані.' },
+  { q: 'Чи зберігаються мої обрані професії та чернетки форм?', a: 'Так! Обрані професії, чернетки відгуків та історія ваших звернень автоматично зберігаються у вашому браузері, щоб ви не втратили дані.' },
   { q: 'Чи безкоштовні відеовізитки?', a: 'Так! Наша мета — надати кожному рівний доступ до усвідомленого вибору професії. Усі матеріали безкоштовні.' }
 ];
 
@@ -229,10 +352,35 @@ const SKY_HEIGHTS = [30, 50, 40, 70, 50, 80, 45, 60, 90, 55, 75, 40, 65, 35];
 const GA_ID = 'G-CEBFEDC0W2';
 const FONT_URL = 'https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;700;800;900&display=swap';
 
-const SURVEY_INITIAL = {
-  time: '', device: '', impression: 0, functionality: 0, convenience: 0,
-  readOthers: '', useful: '', visitAgain: '', integrityViewed: '', integrityImportant: '',
-  watchedVideo: '', videoName: '', videoRating: 0, userName: '', reviewText: '', uniName: '', faculty: '', course: ''
+// Окремі початкові стани для форми відгуку про ЗВО та опитування/відгуку про платформу
+const UNI_REVIEW_INITIAL = {
+  uniName: '',
+  faculty: '',
+  course: '',
+  userName: '',
+  rating: 0,
+  tags: [],
+  reviewText: ''
+};
+
+const PLATFORM_SURVEY_INITIAL = {
+  time: '',
+  device: '',
+  impression: 0,
+  functionality: 0,
+  convenience: 0,
+  readOthers: '',
+  useful: '',
+  visitAgain: '',
+  integrityViewed: '',
+  integrityImportant: '',
+  watchedVideo: '',
+  videoName: '',
+  videoRating: 0,
+  userName: '',
+  userRole: 'Абітурієнт',
+  tags: [],
+  reviewText: ''
 };
 
 /* ============================================================
@@ -411,15 +559,37 @@ const QuickFeedbackWidget = React.memo(({ onNotify, trackEvent }) => {
   const [vote, setVote] = useState(saved?.vote || '');
   const [note, setNote] = useState('');
   const [done, setDone] = useState(Boolean(saved));
+  const [sending, setSending] = useState(false);
 
-  const submitQuick = () => {
-    if (!vote) return;
+  const submitQuick = async () => {
+    if (!vote || sending) return;
     const payload = {
       vote,
       note: Security.sanitize(note, 300),
       date: Date.now()
     };
     DataStore.write(STORAGE_KEYS.quickFb, payload);
+
+    if (payload.note) {
+      setSending(true);
+      try {
+        await PlatformReviewsAPI.create(
+          {
+            name: 'Гість сайту',
+            role: 'Швидка оцінка',
+            rating: vote === 'yes' ? 5 : 2,
+            tags: [vote === 'yes' ? 'Корисна платформа' : 'Потрібні покращення'],
+            text: payload.note
+          },
+          { source: 'quick_feedback_widget', vote }
+        );
+      } catch (err) {
+        console.warn('Quick feedback не вдалося відправити в БД:', err);
+      } finally {
+        setSending(false);
+      }
+    }
+
     trackEvent('quick_feedback_submit', { helpful: vote });
     setDone(true);
     setOpen(false);
@@ -455,7 +625,7 @@ const QuickFeedbackWidget = React.memo(({ onNotify, trackEvent }) => {
                     onChange={(e) => setNote(e.target.value)}
                     aria-label="Короткий коментар про сайт"
                   />
-                  <button type="button" className="btn btn-primary qfb-send" onClick={submitQuick}>Надіслати оцінку</button>
+                  <button type="button" className="btn btn-primary qfb-send" onClick={submitQuick} disabled={sending}>Надіслати оцінку</button>
                 </>
               )}
             </>
@@ -478,8 +648,9 @@ function askHarik(q) {
   const s = q.toLowerCase();
   const prof = PROFS.find((p) => s.includes(p.title.toLowerCase().split(' ')[0].slice(0, 5)) || s.includes(p.id));
   if (/привіт|вітаю|hello/.test(s)) return { text: 'Привіт! Я Харік 🦝 Ментор платформи. Що шукаємо?' };
-  if (/відгук|корупц/.test(s)) return { text: 'Наш пріоритет — прозорість. Користувачі залишають реальні відгуки без цензури. Який напрямок цікавить?' };
-  if (/обране|зберег/.test(s)) return { text: 'Натисни на сердечко на будь-якій картці професії, щоб зберегти її в «Обрані» ⭐' };
+  if (/зво|універ|внз|корупц/.test(s)) return { text: 'Відгуки про ЗВО та доброчесність знаходяться в окремій секції «Чесні відгуки про ЗВО». А ще ти можеш залишити свій відгук про університет без цензури!' };
+  if (/платформ|сайт|відгук/.test(s)) return { text: 'Тепер відгуки про ЗВО та відгуки про платформу розділені! Оцінити сервіс можна в секції «Відгуки про платформу».' };
+  if (/обране|зберег/.test(s)) return { text: 'Натисни на зірочку на будь-якій картці професії, щоб зберегти її в «Обрані» ⭐' };
   if (prof) return { text: `Чудовий вибір! ${prof.short} Показати деталі?`, open: ['prof', prof] };
   return { text: 'Спробуй запитати про професію, наприклад: «розкажи про юриста» або «що робить кібербезпечник».' };
 }
@@ -667,12 +838,12 @@ main:focus { outline: none; }
 .nav { position: fixed; top: 0; left: 0; right: 0; z-index: 100; transition: all 0.4s var(--ease); padding: 1.5rem 0; }
 .nav.scrolled { padding: 0.8rem 0; background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(20px); box-shadow: var(--shadow-sm); border-bottom: 1px solid rgba(255,255,255,0.8); }
 .nav-inner { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
-.logo { font-size: 1.6rem; font-weight: 900; color: var(--primary-dark); display: flex; align-items: center; gap: 0.5rem; letter-spacing: -0.5px; }
+.logo { font-size: 1.55rem; font-weight: 900; color: var(--primary-dark); display: flex; align-items: center; gap: 0.5rem; letter-spacing: -0.5px; flex-shrink: 0; }
 .logo span { color: var(--secondary); font-size: 1.8rem; }
 .logo-icon { display: flex; align-items: center; justify-content: center; width: 42px; height: 42px; background: var(--primary); color: #fff; border-radius: 12px; font-size: 1.3rem; transform: rotate(-8deg); transition: transform 0.4s; }
 .logo:hover .logo-icon { transform: rotate(8deg) scale(1.15); }
-.nav-links { display: flex; gap: 2rem; background: var(--bg-glass); padding: 0.8rem 2.5rem; border-radius: 50px; border: 1px solid rgba(25, 100, 94, 0.1); box-shadow: var(--shadow-sm); }
-.nav-links a { font-weight: 700; font-size: 0.9rem; color: var(--text-mut); transition: color 0.3s, transform 0.2s; text-transform: uppercase; letter-spacing: 0.5px; }
+.nav-links { display: flex; gap: 1.4rem; background: var(--bg-glass); padding: 0.8rem 2rem; border-radius: 50px; border: 1px solid rgba(25, 100, 94, 0.1); box-shadow: var(--shadow-sm); }
+.nav-links a { font-weight: 700; font-size: 0.84rem; color: var(--text-mut); transition: color 0.3s, transform 0.2s; text-transform: uppercase; letter-spacing: 0.4px; white-space: nowrap; }
 .nav-links a:hover { color: var(--primary); transform: translateY(-2px); }
 .burger { display: none; width: 46px; height: 46px; border-radius: 14px; background: var(--primary); flex-direction: column; justify-content: center; align-items: center; gap: 5px; flex-shrink: 0; }
 .burger i { display: block; width: 22px; height: 2.5px; background: #fff; border-radius: 2px; transition: transform 0.3s, opacity 0.3s; }
@@ -703,9 +874,12 @@ main:focus { outline: none; }
 
 /* Секції + оптимізація рендеру нижніх секцій */
 .sec { padding: 7rem 0; position: relative; z-index: 5; content-visibility: auto; contain-intrinsic-size: 1px 700px; }
+.sec-platform { background: rgba(255, 255, 255, 0.52); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .sec-title { text-align: center; margin-bottom: 3rem; }
+.sec-kicker { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.42rem 1.05rem; border-radius: 50px; font-size: 0.78rem; font-weight: 900; text-transform: uppercase; letter-spacing: 0.9px; margin-bottom: 1rem; background: #fff; color: var(--primary); border: 1px solid var(--border); box-shadow: var(--shadow-sm); }
+.sec-kicker.platform-kicker { background: rgba(243, 183, 47, 0.24); border-color: rgba(243, 183, 47, 0.5); color: var(--primary-dark); }
 .sec-title h2 { font-size: clamp(2.1rem, 4vw, 3.4rem); font-weight: 900; color: var(--primary-dark); margin-bottom: 1rem; letter-spacing: -1px; }
-.sec-title p { color: var(--text-mut); font-size: 1.1rem; max-width: 650px; margin: 0 auto; font-weight: 500; }
+.sec-title p { color: var(--text-mut); font-size: 1.1rem; max-width: 680px; margin: 0 auto; font-weight: 500; }
 
 /* Пошук, фільтри, статистика */
 .toolbar { display: flex; flex-wrap: wrap; gap: 1rem; justify-content: center; align-items: center; margin-bottom: 1.8rem; }
@@ -747,14 +921,17 @@ main:focus { outline: none; }
 .prof-more { color: var(--primary); font-weight: 800; font-size: 0.9rem; display: flex; align-items: center; gap: 0.5rem; transition: gap 0.3s, color 0.3s; text-transform: uppercase; letter-spacing: 0.5px; text-align: left; padding: 0; align-self: flex-start; }
 .tilt-card:hover .prof-more { gap: 0.9rem; color: var(--secondary); }
 
-/* Відгуки */
+/* Відгуки (окреме оформлення для ЗВО та платформи) */
 .review-card { background: #fff; padding: 2.2rem; border-radius: 24px; box-shadow: var(--shadow-sm); border: 1px solid var(--border); transition: transform 0.3s, box-shadow 0.3s; height: 100%; display: flex; flex-direction: column; }
 .review-card:hover { transform: translateY(-6px); box-shadow: var(--shadow-md); border-color: var(--primary-light); }
+.review-card.uni-card { border-top: 4px solid var(--primary); }
+.review-card.platform-card { border-top: 4px solid var(--secondary); }
 .r-name { font-weight: 900; color: var(--primary-dark); font-size: 1.12rem; }
 .r-text { color: var(--text-mut); font-weight: 500; font-size: 0.95rem; font-style: italic; flex: 1; line-height: 1.6; }
 .r-stars { color: var(--secondary); font-size: 1.2rem; letter-spacing: 1px; }
 .r-top { display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem; }
 .r-ico { width: 50px; height: 50px; border-radius: 50%; background: var(--bg-main); display: flex; align-items: center; justify-content: center; font-size: 1.35rem; flex-shrink: 0; }
+.r-ico.platform-ico { background: rgba(243, 183, 47, 0.24); }
 .r-ut { flex: 1; min-width: 0; }
 .r-fac { font-size: 0.85rem; color: var(--text-mut); font-weight: 600; }
 .r-rating { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.9rem; flex-wrap: wrap; }
@@ -769,6 +946,13 @@ main:focus { outline: none; }
 .r-who b { font-weight: 800; color: var(--text-dark); }
 .r-who span { font-size: 0.8rem; color: var(--text-mut); font-weight: 600; }
 .r-role { font-size: 0.78rem; font-weight: 800; padding: 0.35rem 0.85rem; border-radius: 50px; background: var(--bg-main); color: var(--primary); flex-shrink: 0; }
+.r-role.platform-role { background: rgba(243, 183, 47, 0.25); color: var(--primary-dark); }
+
+/* Вибір тегів у формах відгуків */
+.tag-picker { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1.2rem; }
+.tag-chip { padding: 0.5rem 0.95rem; border-radius: 50px; border: 2px solid var(--border); background: #fff; font-size: 0.84rem; font-weight: 700; color: var(--text-mut); transition: all 0.2s; }
+.tag-chip:hover { border-color: var(--primary-light); color: var(--primary); }
+.tag-chip.active { background: var(--primary); border-color: var(--primary); color: #fff; }
 
 /* FAQ */
 .accordion { max-width: 850px; margin: 0 auto; display: flex; flex-direction: column; gap: 1.1rem; }
@@ -918,7 +1102,7 @@ main:focus { outline: none; }
 .m-body ul { padding-left: 1.4rem; margin-bottom: 1.8rem; }
 .m-body li { margin-bottom: 0.55rem; font-weight: 700; list-style-type: disc; color: var(--text-dark); }
 .modal-content .btn { width: 100%; margin-top: 1.2rem; padding: 1.1rem; font-size: 1rem; }
-.m-spec { font-size: 1.1rem; font-weight: 800; color: var(--primary); }
+.m-spec { font-size: 1.1rem; font-weight: 800; color: var(--primary); margin-bottom: 0.35rem; }
 .m-mods { display: flex; flex-direction: column; gap: 1rem; counter-reset: mod; margin-top: 1.6rem; }
 .m-mod { background: var(--bg-main); border: 1px solid var(--border); border-radius: 16px; padding: 1.5rem 1.5rem 1.5rem 4.2rem; position: relative; }
 .m-mod::before { counter-increment: mod; content: '0' counter(mod); position: absolute; left: 1.4rem; top: 1.5rem; font-weight: 900; font-size: 1.15rem; color: var(--primary-light); opacity: 0.7; }
@@ -939,8 +1123,8 @@ main:focus { outline: none; }
 .s-stars { display: flex; gap: 0.25rem; font-size: 1.9rem; user-select: none; margin-bottom: 1.2rem; }
 .s-star { color: #b9c5c2; transition: color 0.2s, transform 0.1s; line-height: 1; padding: 0.1rem; }
 .s-star.active { color: var(--secondary); }
-.s-input, .s-textarea { width: 100%; padding: 0.95rem 1.2rem; border-radius: 12px; border: 2px solid var(--border); font-family: inherit; font-size: 0.98rem; font-weight: 600; outline: none; background: #fff; margin-bottom: 1.2rem; color: var(--text-dark); }
-.s-input:focus, .s-textarea:focus { border-color: var(--primary-light); }
+.s-input, .s-textarea, .s-select { width: 100%; padding: 0.95rem 1.2rem; border-radius: 12px; border: 2px solid var(--border); font-family: inherit; font-size: 0.98rem; font-weight: 600; outline: none; background: #fff; margin-bottom: 1.2rem; color: var(--text-dark); }
+.s-input:focus, .s-textarea:focus, .s-select:focus { border-color: var(--primary-light); }
 .s-review { border-top: 1px solid var(--border); margin-top: 1.5rem; padding-top: 1.2rem; }
 .s-nav { display: flex; gap: 1rem; margin-top: 1.5rem; justify-content: flex-end; }
 .s-nav .btn { width: auto; margin-top: 0; }
@@ -951,6 +1135,18 @@ main:focus { outline: none; }
   .prof-body { transform: none; }
   .play-btn, .tilt-card:hover .play-btn { transform: translate(-50%, -50%) !important; }
   .review-card:hover, .btn:hover, .filter-btn:hover { transform: none; }
+}
+@media (max-width: 1120px) {
+  .nav-links { gap: 1rem; padding: 0.7rem 1.3rem; }
+  .nav-links a { font-size: 0.78rem; }
+}
+@media (max-width: 960px) {
+  .nav-links, .nav-fb { display: none; }
+  .burger { display: flex; }
+  .mobile-menu { display: flex; flex-direction: column; position: absolute; top: 100%; left: 0; right: 0; background: #fff; padding: 0 1rem; box-shadow: var(--shadow-md); max-height: 0; overflow: hidden; opacity: 0; visibility: hidden; transition: max-height 0.35s var(--ease), opacity 0.25s, visibility 0.25s; }
+  .mobile-menu.open { max-height: 80vh; padding: 0.5rem 1rem 1rem; opacity: 1; visibility: visible; }
+  .mobile-menu a { padding: 1rem 0.5rem; font-weight: 800; text-transform: uppercase; color: var(--primary-dark); border-bottom: 1px solid var(--border); }
+  .mobile-menu a:last-child { border-bottom: 0; }
 }
 @media (max-width: 900px) {
   .hero { grid-template-columns: 1fr; padding: 7rem 1.5rem 140px; text-align: center; }
@@ -963,12 +1159,6 @@ main:focus { outline: none; }
 @media (max-width: 768px) {
   .container { padding: 0 1rem; }
   .nav { padding: 0.8rem 0; }
-  .nav-links, .nav-fb { display: none; }
-  .burger { display: flex; }
-  .mobile-menu { display: flex; flex-direction: column; position: absolute; top: 100%; left: 0; right: 0; background: #fff; padding: 0 1rem; box-shadow: var(--shadow-md); max-height: 0; overflow: hidden; opacity: 0; visibility: hidden; transition: max-height 0.35s var(--ease), opacity 0.25s, visibility 0.25s; }
-  .mobile-menu.open { max-height: 80vh; padding: 0.5rem 1rem 1rem; opacity: 1; visibility: visible; }
-  .mobile-menu a { padding: 1rem 0.5rem; font-weight: 800; text-transform: uppercase; color: var(--primary-dark); border-bottom: 1px solid var(--border); }
-  .mobile-menu a:last-child { border-bottom: 0; }
   .blobs-wrap { display: none; }
   .modal-overlay { padding: 0; align-items: flex-end; }
   .modal-content { max-height: 92dvh; border-radius: 24px 24px 0 0; }
@@ -986,7 +1176,7 @@ main:focus { outline: none; }
   .cta-sec { padding: 3rem 1.2rem; border-radius: 24px; }
   .qfb-wrap { left: 14px; bottom: 16px; }
   .back-top { right: 20px; bottom: 96px; width: 42px; height: 42px; }
-  .ai-input input, .fb-form select, .fb-form textarea, .fb-form input, .s-input, .s-textarea, .search-box input { font-size: 16px; }
+  .ai-input input, .fb-form select, .fb-form textarea, .fb-form input, .s-input, .s-textarea, .s-select, .search-box input { font-size: 16px; }
 }
 @media (max-width: 600px) {
   .ai { right: 14px; bottom: calc(14px + env(safe-area-inset-bottom)); }
@@ -1011,9 +1201,13 @@ const MainPage = () => {
   const [profQuery, setProfQuery] = useState('');
   const [favorites, setFavorites] = useState(() => DataStore.read(STORAGE_KEYS.favorites, []));
 
-  // Пошук і сортування відгуків
-  const [reviewQuery, setReviewQuery] = useState('');
-  const [reviewSort, setReviewSort] = useState('newest');
+  // Окремий пошук і сортування для ВІДГУКІВ ПРО ЗВО
+  const [uniReviewQuery, setUniReviewQuery] = useState('');
+  const [uniReviewSort, setUniReviewSort] = useState('newest');
+
+  // Окремий пошук і сортування для ВІДГУКІВ ПРО ПЛАТФОРМУ
+  const [platformReviewQuery, setPlatformReviewQuery] = useState('');
+  const [platformReviewSort, setPlatformReviewSort] = useState('newest');
 
   // Стан інтерфейсу та сповіщень
   const [modal, setModal] = useState(null);
@@ -1023,11 +1217,20 @@ const MainPage = () => {
   const [lateReady, setLateReady] = useState(false);
   const [toasts, setToasts] = useState([]);
 
-  // Упорядковані дані: відгуки та історія локальних звернень
-  const [reviewsList, setReviewsList] = useState(() => {
-    const localSaved = DataStore.read(STORAGE_KEYS.reviews, []);
-    return [...localSaved, ...INITIAL_REVIEWS];
+  // Окремі списки відгуків (із збереженням попередніх локальних відгуків ЗВО)
+  const [uniReviewsList, setUniReviewsList] = useState(() => {
+    const savedUni = DataStore.read(STORAGE_KEYS.uniReviews, null);
+    if (Array.isArray(savedUni)) return [...savedUni, ...INITIAL_UNI_REVIEWS];
+    const legacy = DataStore.read(STORAGE_KEYS.legacyReviews, []);
+    const migrated = Array.isArray(legacy) ? legacy.filter((r) => r.uni !== PLATFORM_REVIEW_MARKER) : [];
+    return [...migrated, ...INITIAL_UNI_REVIEWS];
   });
+
+  const [platformReviewsList, setPlatformReviewsList] = useState(() => {
+    const savedPlatform = DataStore.read(STORAGE_KEYS.platformReviews, []);
+    return [...(Array.isArray(savedPlatform) ? savedPlatform : []), ...INITIAL_PLATFORM_REVIEWS];
+  });
+
   const [submissionsHistory, setSubmissionsHistory] = useState(() => DataStore.read(STORAGE_KEYS.submissions, []));
 
   // Форма зворотного зв'язку (з автозбереженням чернетки, honeypot та антиспам-капчею)
@@ -1047,10 +1250,23 @@ const MainPage = () => {
   const [fbSubmitting, setFbSubmitting] = useState(false);
   const fbStartedAt = useRef(Date.now());
 
-  // Форма опитування + відгуку (3 кроки, з автозбереженням чернетки, без авто-модерації)
+  // Окрема форма: ВІДГУК ПРО ЗВО
+  const [uniReviewData, setUniReviewData] = useState(() => ({
+    ...UNI_REVIEW_INITIAL,
+    ...(DataStore.read(STORAGE_KEYS.draftUniReview, {}) || {})
+  }));
+  const [uniReviewHoney, setUniReviewHoney] = useState('');
+  const [uniReviewCaptcha, setUniReviewCaptcha] = useState(() => Security.createCaptcha());
+  const [uniReviewCaptchaInput, setUniReviewCaptchaInput] = useState('');
+  const [uniReviewErrors, setUniReviewErrors] = useState({});
+  const [uniReviewSubmitting, setUniReviewSubmitting] = useState(false);
+  const [uniReviewSentTicket, setUniReviewSentTicket] = useState(null);
+  const uniReviewStartedAt = useRef(Date.now());
+
+  // Окрема форма: ОПИТУВАННЯ + ВІДГУК ПРО ПЛАТФОРМУ (3 кроки)
   const [surveyStep, setSurveyStep] = useState(1);
   const [surveyData, setSurveyData] = useState(() => ({
-    ...SURVEY_INITIAL,
+    ...PLATFORM_SURVEY_INITIAL,
     ...(DataStore.read(STORAGE_KEYS.draftSurvey, {}) || {})
   }));
   const [surveyHoney, setSurveyHoney] = useState('');
@@ -1080,12 +1296,18 @@ const MainPage = () => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Автозбереження чернеток форм у DataStore
+  // Автозбереження чернеток усіх форм у DataStore
   useEffect(() => {
     if (!fb.sentTicket) {
       DataStore.write(STORAGE_KEYS.draftFb, { type: fb.type, text: fb.text, contact: fb.contact });
     }
   }, [fb.type, fb.text, fb.contact, fb.sentTicket]);
+
+  useEffect(() => {
+    if (!uniReviewSentTicket) {
+      DataStore.write(STORAGE_KEYS.draftUniReview, uniReviewData);
+    }
+  }, [uniReviewData, uniReviewSentTicket]);
 
   useEffect(() => {
     if (!surveySentTicket) {
@@ -1108,9 +1330,9 @@ const MainPage = () => {
       }
       meta.setAttribute('content', content);
     };
-    setMetaTag('description', 'Платформа для абітурієнтів: обирай професію за допомогою відеовізиток, читай чесні відгуки про виші та будуй кар\'єру без корупції.');
+    setMetaTag('description', 'Платформа для абітурієнтів: обирай професію за допомогою відеовізиток, читай чесні відгуки про ЗВО та відгуки про платформу окремо.');
     setMetaTag('og:title', 'Абітурієнт+ | Чесний вибір майбутнього', true);
-    setMetaTag('og:description', 'Відеовізитки професій та відгуки про університети без цензури.', true);
+    setMetaTag('og:description', 'Відеовізитки професій, відгуки про університети та відгуки про платформу без цензури.', true);
     setMetaTag('og:type', 'website', true);
 
     if (!document.getElementById('font-montserrat')) {
@@ -1207,7 +1429,7 @@ const MainPage = () => {
 
   // Аналітика перегляду секцій
   useEffect(() => {
-    const ids = ['professions', 'reviews', 'faq', 'cta'];
+    const ids = ['professions', 'reviews', 'platform-reviews', 'faq', 'cta'];
     const io = new IntersectionObserver((entries) => {
       entries.forEach((entry) => {
         if (entry.isIntersecting && !trackedSections.current.has(entry.target.id)) {
@@ -1220,46 +1442,103 @@ const MainPage = () => {
     return () => io.disconnect();
   }, [trackEvent]);
 
-  // Завантаження відгуків із Supabase (усі опубліковані, без фільтрації авто-модерацією)
+  // Завантаження відгуків із Supabase з автоматичним розділенням на ЗВО та Платформу
   useEffect(() => {
-    const el = document.getElementById('reviews');
-    if (!el) return undefined;
+    const elUni = document.getElementById('reviews');
+    const elPlat = document.getElementById('platform-reviews');
+    if (!elUni && !elPlat) return undefined;
     let cancelled = false;
+    let fetched = false;
+
     const fetchReviews = async () => {
+      if (fetched) return;
+      fetched = true;
       try {
         const supabase = await getSupabase();
         const { data, error } = await supabase
           .from('reviews')
           .select('id, user_name, university, faculty, course, review_text, rating, created_at')
           .order('created_at', { ascending: false })
-          .limit(50);
+          .limit(80);
         if (cancelled) return;
         if (data && !error) {
-          const dbReviews = data.map((r) => ({
-            id: `db-${r.id}`,
-            name: r.user_name,
-            uni: r.university || 'ЗВО не вказано',
-            faculty: r.faculty || '',
-            course: r.course || '',
-            tags: [],
-            text: r.review_text,
-            rating: Number(r.rating) || 5,
-            date: new Date(r.created_at).getTime()
-          }));
-          const localSaved = DataStore.read(STORAGE_KEYS.reviews, []);
-          const seen = new Set(dbReviews.map((r) => `${r.name}|${r.text}`));
-          const uniqueLocal = localSaved.filter((r) => !seen.has(`${r.name}|${r.text}`));
-          setReviewsList([...uniqueLocal, ...dbReviews, ...INITIAL_REVIEWS]);
+          const dbUni = [];
+          const dbPlatform = [];
+
+          data.forEach((r) => {
+            const isPlatform = r.university === PLATFORM_REVIEW_MARKER || r.course === 'Відгук про платформу';
+            if (isPlatform) {
+              dbPlatform.push({
+                id: `db-plat-${r.id}`,
+                name: r.user_name,
+                role: r.faculty || 'Користувач платформи',
+                tags: [],
+                text: r.review_text,
+                rating: Number(r.rating) || 5,
+                date: new Date(r.created_at).getTime()
+              });
+            } else {
+              dbUni.push({
+                id: `db-uni-${r.id}`,
+                name: r.user_name,
+                uni: r.university || 'ЗВО не вказано',
+                faculty: r.faculty || '',
+                course: r.course || '',
+                tags: [],
+                text: r.review_text,
+                rating: Number(r.rating) || 5,
+                date: new Date(r.created_at).getTime()
+              });
+            }
+          });
+
+          const localUni = DataStore.read(STORAGE_KEYS.uniReviews, []);
+          const seenUni = new Set(dbUni.map((r) => `${r.name}|${r.text}`));
+          const uniqueLocalUni = (Array.isArray(localUni) ? localUni : []).filter((r) => !seenUni.has(`${r.name}|${r.text}`));
+          setUniReviewsList([...uniqueLocalUni, ...dbUni, ...INITIAL_UNI_REVIEWS]);
+
+          // Старі відгуки про платформу з таблиці reviews зливаємо зі станом (не перезаписуємо його)
+          setPlatformReviewsList((prev) => mergePlatformReviews(dbPlatform, prev));
         }
       } catch (err) {
         console.warn('Працюємо з локальними відгуками (Supabase недоступний):', err);
       }
     };
-    const io = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) { io.disconnect(); fetchReviews(); }
+
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        io.disconnect();
+        fetchReviews();
+      }
     }, { rootMargin: '600px 0px' });
-    io.observe(el);
+
+    if (elUni) io.observe(elUni);
+    if (elPlat) io.observe(elPlat);
     return () => { cancelled = true; io.disconnect(); };
+  }, []);
+
+  // Завантаження відгуків про платформу з таблиці platform_reviews (Supabase)
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadPlatformReviews = async () => {
+      try {
+        const dbReviews = await PlatformReviewsAPI.fetchAll();
+        if (cancelled || !dbReviews.length) return;
+
+        setPlatformReviewsList((prev) => {
+          // Відгуки з БД + локальні без дублів
+          const merged = mergePlatformReviews(dbReviews, prev);
+          persistPlatformReviewsLocally(merged);
+          return merged;
+        });
+      } catch (err) {
+        console.warn('Не вдалося завантажити відгуки про платформу з Supabase:', err);
+      }
+    };
+
+    idle(loadPlatformReviews);
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
@@ -1315,30 +1594,56 @@ const MainPage = () => {
     });
   }, [cat, profQuery, favorites]);
 
-  // Фільтрація, пошук та сортування відгуків + авто-статистика
-  const reviewStats = useMemo(() => {
-    const total = reviewsList.length;
-    const avg = total ? (reviewsList.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) / total).toFixed(1) : '0.0';
+  // Статистика, пошук та сортування ВІДГУКІВ ПРО ЗВО
+  const uniReviewStats = useMemo(() => {
+    const total = uniReviewsList.length;
+    const avg = total ? (uniReviewsList.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) / total).toFixed(1) : '0.0';
     return { total, avg };
-  }, [reviewsList]);
+  }, [uniReviewsList]);
 
-  const filteredReviews = useMemo(() => {
-    const q = reviewQuery.trim().toLowerCase();
-    const list = reviewsList.filter((r) => {
+  const filteredUniReviews = useMemo(() => {
+    const q = uniReviewQuery.trim().toLowerCase();
+    const list = uniReviewsList.filter((r) => {
       if (!q) return true;
       return (
-        r.uni.toLowerCase().includes(q)
-        || r.faculty.toLowerCase().includes(q)
-        || r.text.toLowerCase().includes(q)
-        || r.name.toLowerCase().includes(q)
+        (r.uni || '').toLowerCase().includes(q)
+        || (r.faculty || '').toLowerCase().includes(q)
+        || (r.text || '').toLowerCase().includes(q)
+        || (r.name || '').toLowerCase().includes(q)
+        || (r.tags || []).some((t) => t.toLowerCase().includes(q))
       );
     });
     return [...list].sort((a, b) => {
-      if (reviewSort === 'highest') return b.rating - a.rating || b.date - a.date;
-      if (reviewSort === 'lowest') return a.rating - b.rating || b.date - a.date;
+      if (uniReviewSort === 'highest') return b.rating - a.rating || b.date - a.date;
+      if (uniReviewSort === 'lowest') return a.rating - b.rating || b.date - a.date;
       return b.date - a.date;
     });
-  }, [reviewsList, reviewQuery, reviewSort]);
+  }, [uniReviewsList, uniReviewQuery, uniReviewSort]);
+
+  // Статистика, пошук та сортування ВІДГУКІВ ПРО ПЛАТФОРМУ
+  const platformReviewStats = useMemo(() => {
+    const total = platformReviewsList.length;
+    const avg = total ? (platformReviewsList.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) / total).toFixed(1) : '0.0';
+    return { total, avg };
+  }, [platformReviewsList]);
+
+  const filteredPlatformReviews = useMemo(() => {
+    const q = platformReviewQuery.trim().toLowerCase();
+    const list = platformReviewsList.filter((r) => {
+      if (!q) return true;
+      return (
+        (r.name || '').toLowerCase().includes(q)
+        || (r.role || '').toLowerCase().includes(q)
+        || (r.text || '').toLowerCase().includes(q)
+        || (r.tags || []).some((t) => t.toLowerCase().includes(q))
+      );
+    });
+    return [...list].sort((a, b) => {
+      if (platformReviewSort === 'highest') return b.rating - a.rating || b.date - a.date;
+      if (platformReviewSort === 'lowest') return a.rating - b.rating || b.date - a.date;
+      return b.date - a.date;
+    });
+  }, [platformReviewsList, platformReviewQuery, platformReviewSort]);
 
   const skylineBlocks = useMemo(() => SKY_HEIGHTS.map((h, i) => (
     <div key={i} className="sk-b" style={{ height: `${h}%`, animationDelay: `${i * 0.05}s` }} />
@@ -1352,9 +1657,17 @@ const MainPage = () => {
 
   const openModal = useCallback((type, item) => {
     trackEvent('feature_use', { feature_name: `open_modal_${type}` });
-    if (type === 'survey') {
+    if (type === 'uni_review') {
+      uniReviewStartedAt.current = Date.now();
+      setUniReviewErrors({});
+      setUniReviewSentTicket(null);
+      setUniReviewCaptcha(Security.createCaptcha());
+      setUniReviewCaptchaInput('');
+    } else if (type === 'platform_survey') {
       surveyStartedAt.current = Date.now();
       setSurveyErrors({});
+      setSurveySentTicket(null);
+      setSurveyStep(1);
       setSurveyCaptcha(Security.createCaptcha());
       setSurveyCaptchaInput('');
     }
@@ -1368,88 +1681,101 @@ const MainPage = () => {
     setTimeout(() => document.getElementById('cta')?.scrollIntoView({ behavior: 'smooth' }), 30);
   }, []);
 
-  const setField = (field) => (value) => {
-    handleFormStart('survey_form');
+  // Хелпери для форми відгуку про ЗВО
+  const setUniField = (field) => (value) => {
+    handleFormStart('uni_review_form');
+    setUniReviewData((d) => ({ ...d, [field]: value }));
+  };
+
+  const toggleUniTag = (tag) => {
+    handleFormStart('uni_review_form');
+    setUniReviewData((d) => {
+      const current = d.tags || [];
+      const exists = current.includes(tag);
+      return { ...d, tags: exists ? current.filter((t) => t !== tag) : [...current, tag].slice(0, 4) };
+    });
+  };
+
+  // Хелпери для форми опитування + відгуку про платформу
+  const setSurveyField = (field) => (value) => {
+    handleFormStart('platform_survey_form');
     setSurveyData((d) => ({ ...d, [field]: value }));
+  };
+
+  const togglePlatformTag = (tag) => {
+    handleFormStart('platform_survey_form');
+    setSurveyData((d) => {
+      const current = d.tags || [];
+      const exists = current.includes(tag);
+      return { ...d, tags: exists ? current.filter((t) => t !== tag) : [...current, tag].slice(0, 4) };
+    });
   };
 
   const canGoNext1 = surveyData.time && surveyData.device && surveyData.impression > 0 && surveyData.functionality > 0 && surveyData.convenience > 0;
   const canGoNext2 = surveyData.readOthers && surveyData.useful && surveyData.visitAgain && surveyData.integrityViewed && surveyData.integrityImportant;
 
-  // Відправка відгуку та опитування (БЕЗ авто-модерації та БЕЗ ТГ-ботів)
-  const submitSurvey = async () => {
-    if (surveySubmitting) return;
+  // 1. ВІДПРАВКА ОКРЕМОГО ВІДГУКУ ПРО ЗВО
+  const submitUniReview = async () => {
+    if (uniReviewSubmitting) return;
 
-    // 1. Антиспам: Honeypot та Time-trap
-    if (surveyHoney.trim() !== '') {
+    if (uniReviewHoney.trim() !== '') {
       notify('Підозрілу автоматичну відправку заблоковано.', 'error');
       return;
     }
-    if (Security.isTooFast(surveyStartedAt.current)) {
+    if (Security.isTooFast(uniReviewStartedAt.current)) {
       notify('Будь ласка, не поспішайте — перевірте введені дані.', 'error');
       return;
     }
-    const waitSec = Security.getCooldownLeft('last_survey_submit');
+    const waitSec = Security.getCooldownLeft('last_uni_review_submit');
     if (waitSec > 0) {
-      notify(`Зачекайте ще ${waitSec} сек. перед наступною відправкою.`, 'error');
+      notify(`Зачекайте ще ${waitSec} сек. перед наступним відгуком про ЗВО.`, 'error');
       return;
     }
 
-    // 2. Валідація полів
-    const cleanUni = Security.sanitize(surveyData.uniName, 140);
-    const cleanFaculty = Security.sanitize(surveyData.faculty, 140);
-    const cleanCourse = Security.sanitize(surveyData.course, 60);
-    const cleanName = Security.sanitize(surveyData.userName, 80);
-    const cleanText = Security.sanitize(surveyData.reviewText, 1500);
+    const cleanUni = Security.sanitize(uniReviewData.uniName, 140);
+    const cleanFaculty = Security.sanitize(uniReviewData.faculty, 140);
+    const cleanCourse = Security.sanitize(uniReviewData.course, 60);
+    const cleanName = Security.sanitize(uniReviewData.userName, 80);
+    const cleanText = Security.sanitize(uniReviewData.reviewText, 1500);
 
     const errs = {};
     if (cleanUni.length < 2) errs.uniName = 'Вкажіть назву університету (мін. 2 символи).';
+    if (!uniReviewData.rating || uniReviewData.rating < 1) errs.rating = 'Оберіть оцінку ЗВО від 1 до 5 зірок.';
     if (cleanName.length < 2) errs.userName = 'Вкажіть ім\'я або псевдонім (мін. 2 символи).';
-    if (cleanText.length < 15) errs.reviewText = 'Напишіть змістовний відгук (мін. 15 символів).';
-    if (Number(surveyCaptchaInput.trim()) !== surveyCaptcha.answer) {
+    if (cleanText.length < 15) errs.reviewText = 'Напишіть змістовний відгук про ЗВО (мін. 15 символів).';
+    if (Number(uniReviewCaptchaInput.trim()) !== uniReviewCaptcha.answer) {
       errs.captcha = 'Неправильна відповідь на антиспам-перевірку.';
     }
-    setSurveyErrors(errs);
+
+    setUniReviewErrors(errs);
     if (Object.keys(errs).length > 0) {
-      notify('Перевірте виділені поля форми.', 'error');
+      notify('Перевірте виділені поля форми відгуку про ЗВО.', 'error');
       return;
     }
 
-    setSurveySubmitting(true);
-    const ticketId = DataStore.generateTicketId('REV');
+    setUniReviewSubmitting(true);
+    const ticketId = DataStore.generateTicketId('UNI');
     const now = Date.now();
-    const newReview = {
+    const newUniReview = {
       id: `local-${ticketId}`,
       name: cleanName,
       uni: cleanUni,
       faculty: cleanFaculty,
       course: cleanCourse,
-      tags: ['Опубліковано напряму'],
+      tags: uniReviewData.tags && uniReviewData.tags.length > 0 ? uniReviewData.tags : ['Опубліковано напряму'],
       text: cleanText,
-      rating: surveyData.impression || 5,
+      rating: uniReviewData.rating,
       date: now
     };
 
     const dbRow = {
       user_name: cleanName,
       review_text: cleanText,
-      rating: surveyData.impression || 5,
+      rating: uniReviewData.rating,
       university: cleanUni,
       faculty: cleanFaculty,
       course: cleanCourse,
-      status: 'approved',
-      time_spent: surveyData.time,
-      device: surveyData.device,
-      functionality_rating: surveyData.functionality,
-      convenience_rating: surveyData.convenience,
-      read_others: surveyData.readOthers,
-      useful: surveyData.useful,
-      visit_again: surveyData.visitAgain,
-      integrity_viewed: surveyData.integrityViewed,
-      integrity_important: surveyData.integrityImportant,
-      watched_video: surveyData.watchedVideo,
-      video_name: Security.sanitize(surveyData.videoName, 120),
-      video_rating: surveyData.videoRating
+      status: 'approved'
     };
 
     let synced = false;
@@ -1458,25 +1784,133 @@ const MainPage = () => {
       const { error } = await supabase.from('reviews').insert([dbRow]);
       if (!error) synced = true;
     } catch (err) {
-      console.warn('Supabase insert недоступний, зберігаємо локально:', err);
+      console.warn('Supabase insert (ЗВО) недоступний, зберігаємо локально:', err);
     }
 
-    // Упорядковане збереження та миттєва публікація без авто-модерації
-    const prevLocal = DataStore.read(STORAGE_KEYS.reviews, []);
-    DataStore.write(STORAGE_KEYS.reviews, [newReview, ...prevLocal].slice(0, 30));
-    DataStore.remove(STORAGE_KEYS.draftSurvey);
-    Security.markSent('last_survey_submit');
+    const prevLocal = DataStore.read(STORAGE_KEYS.uniReviews, []);
+    DataStore.write(STORAGE_KEYS.uniReviews, [newUniReview, ...(Array.isArray(prevLocal) ? prevLocal : [])].slice(0, 30));
+    DataStore.remove(STORAGE_KEYS.draftUniReview);
+    Security.markSent('last_uni_review_submit');
 
-    setReviewsList((list) => [newReview, ...list]);
-    setSurveyData(SURVEY_INITIAL);
+    setUniReviewsList((list) => [newUniReview, ...list]);
+    setUniReviewData(UNI_REVIEW_INITIAL);
+    setUniReviewCaptcha(Security.createCaptcha());
+    setUniReviewCaptchaInput('');
+    setUniReviewSentTicket({ ticketId, synced });
+    setUniReviewSubmitting(false);
+
+    trackEvent('uni_review_rating', { rating: newUniReview.rating });
+    trackEvent('generate_lead', { form_name: 'uni_review_form' });
+    notify(`Відгук про ЗВО опубліковано! Номер запису: ${ticketId}`, 'success');
+  };
+
+  // 2. ВІДПРАВКА ОКРЕМОГО ВІДГУКУ ТА ОПИТУВАННЯ ПРО ПЛАТФОРМУ
+  const submitPlatformSurvey = async () => {
+    if (surveySubmitting) return;
+
+    if (surveyHoney.trim() !== '') {
+      notify('Підозрілу автоматичну відправку заблоковано.', 'error');
+      return;
+    }
+    if (Security.isTooFast(surveyStartedAt.current)) {
+      notify('Будь ласка, не поспішайте — перевірте введені дані.', 'error');
+      return;
+    }
+    const waitSec = Security.getCooldownLeft('last_platform_survey_submit');
+    if (waitSec > 0) {
+      notify(`Зачекайте ще ${waitSec} сек. перед наступним відгуком про платформу.`, 'error');
+      return;
+    }
+
+    const cleanName = Security.sanitize(surveyData.userName, 80);
+    const cleanRole = Security.sanitize(surveyData.userRole, 80) || 'Абітурієнт';
+    const cleanText = Security.sanitize(surveyData.reviewText, 1500);
+
+    const errs = {};
+    if (cleanName.length < 2) errs.userName = 'Вкажіть ім\'я або псевдонім (мін. 2 символи).';
+    if (cleanText.length < 15) errs.reviewText = 'Напишіть змістовний відгук про платформу (мін. 15 символів).';
+    if (Number(surveyCaptchaInput.trim()) !== surveyCaptcha.answer) {
+      errs.captcha = 'Неправильна відповідь на антиспам-перевірку.';
+    }
+
+    setSurveyErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      notify('Перевірте виділені поля форми.', 'error');
+      return;
+    }
+
+    setSurveySubmitting(true);
+    const ticketId = DataStore.generateTicketId('PLT');
+
+    // Підсумкова оцінка: середнє по трьох шкалах опитування (якщо вони заповнені)
+    const ratings = [surveyData.impression, surveyData.functionality, surveyData.convenience]
+      .map(Number)
+      .filter(Boolean);
+    const avgRating = ratings.length
+      ? Math.round(ratings.reduce((sum, n) => sum + n, 0) / ratings.length)
+      : 5;
+
+    const draftReview = {
+      id: `local-${ticketId}`,
+      name: cleanName,
+      role: cleanRole,
+      rating: avgRating,
+      tags: surveyData.tags || [],
+      text: cleanText,
+      date: Date.now()
+    };
+
+    // Додаткові відповіді з анкети зберігаємо в jsonb-поле survey_data
+    const surveyMeta = {
+      time: surveyData.time,
+      device: surveyData.device,
+      impression: surveyData.impression,
+      functionality: surveyData.functionality,
+      convenience: surveyData.convenience,
+      readOthers: surveyData.readOthers,
+      useful: surveyData.useful,
+      visitAgain: surveyData.visitAgain,
+      integrityViewed: surveyData.integrityViewed,
+      integrityImportant: surveyData.integrityImportant,
+      watchedVideo: surveyData.watchedVideo,
+      videoName: Security.sanitize(surveyData.videoName, 120),
+      videoRating: surveyData.videoRating
+    };
+
+    let savedReview;
+    let synced = false;
+    try {
+      savedReview = await PlatformReviewsAPI.create(draftReview, surveyMeta);
+      synced = true;
+    } catch (err) {
+      console.error('Помилка збереження відгуку в Supabase:', err);
+      // Fallback: не втрачаємо відгук користувача, зберігаємо локально
+      savedReview = { ...draftReview, synced: false };
+    }
+
+    setPlatformReviewsList((prev) => {
+      const next = [savedReview, ...prev];
+      persistPlatformReviewsLocally(next);
+      return next;
+    });
+
+    DataStore.remove(STORAGE_KEYS.draftSurvey);
+    Security.markSent('last_platform_survey_submit');
+
+    setSurveyData(PLATFORM_SURVEY_INITIAL);
     setSurveyCaptcha(Security.createCaptcha());
     setSurveyCaptchaInput('');
     setSurveySentTicket({ ticketId, synced });
     setSurveySubmitting(false);
 
-    trackEvent('feedback_rating', { rating: newReview.rating });
-    trackEvent('generate_lead', { form_name: 'survey_form' });
-    notify(`Відгук опубліковано! Номер запису: ${ticketId}`, 'success');
+    trackEvent('platform_feedback_rating', { rating: savedReview.rating });
+    trackEvent('generate_lead', { form_name: 'platform_survey_form' });
+
+    if (synced) {
+      notify(`Дякуємо! Ваш відгук про сайт збережено в базі даних. Номер запису: ${ticketId}`, 'success');
+    } else {
+      notify(`Збережено локально (немає зв’язку з базою даних). Номер запису: ${ticketId}`, 'error');
+    }
   };
 
   // Відправка форми зворотного зв'язку (БЕЗ ТГ-ботів, з автоматичним номером та експортом)
@@ -1554,7 +1988,7 @@ const MainPage = () => {
     notify(`Звернення ${ticketId} успішно зареєстровано!`, 'success');
   };
 
-  const renderStars = (field, currentVal, label) => (
+  const renderStars = (onSelect, currentVal, label) => (
     <div className="s-stars" role="group" aria-label={label}>
       {[1, 2, 3, 4, 5].map((star) => (
         <button
@@ -1563,7 +1997,7 @@ const MainPage = () => {
           className={`s-star ${star <= currentVal ? 'active' : ''}`}
           aria-label={`${star} з 5`}
           aria-pressed={star === currentVal}
-          onClick={() => setField(field)(star)}
+          onClick={() => onSelect(star)}
         >
           <span aria-hidden="true">★</span>
         </button>
@@ -1574,15 +2008,15 @@ const MainPage = () => {
   const heroContent = variant === 'a' ? {
     slogan: 'Обирай свідоме майбутнє',
     title: 'Обери професію без помилок та марних очікувань',
-    subtitle: 'Переглядай реальні відеовізитки спеціальностей, зберігай обрані напрямки та читай чесні відгуки користувачів.',
+    subtitle: 'Переглядай реальні відеовізитки спеціальностей, зберігай обрані напрямки та читай окремо чесні відгуки про ЗВО і платформу.',
     cta1: 'Дивитись професії', cta1Id: 'professions',
-    cta2: 'Чесні відгуки', cta2Id: 'reviews'
+    cta2: 'Відгуки про ЗВО', cta2Id: 'reviews'
   } : {
     slogan: 'Вступай чесно',
     title: 'Вступ без хабарів: обирай доброчесні університети',
-    subtitle: 'Читай правдиві відгуки про виші, повідомляй про корупцію анонімно та обирай професію з упевненістю.',
-    cta1: 'Читати відгуки', cta1Id: 'reviews',
-    cta2: 'Дивитись професії', cta2Id: 'professions'
+    subtitle: 'Читай правдиві відгуки про виші, переглядай враження про платформу, повідомляй про корупцію анонімно та обирай професію з упевненістю.',
+    cta1: 'Відгуки про ЗВО', cta1Id: 'reviews',
+    cta2: 'Відгуки про платформу', cta2Id: 'platform-reviews'
   };
 
   return (
@@ -1600,7 +2034,8 @@ const MainPage = () => {
           </a>
           <div className="nav-links">
             <a href="#professions" onClick={(e) => { e.preventDefault(); go('professions', 'nav_professions'); }}>Професії</a>
-            <a href="#reviews" onClick={(e) => { e.preventDefault(); go('reviews', 'nav_reviews'); }}>Відгуки</a>
+            <a href="#reviews" onClick={(e) => { e.preventDefault(); go('reviews', 'nav_uni_reviews'); }}>Відгуки про ЗВО</a>
+            <a href="#platform-reviews" onClick={(e) => { e.preventDefault(); go('platform-reviews', 'nav_platform_reviews'); }}>Про платформу</a>
             <a href="#faq" onClick={(e) => { e.preventDefault(); go('faq', 'nav_faq'); }}>FAQ</a>
           </div>
           <button type="button" className="btn btn-outline nav-fb" onClick={() => go('cta', 'nav_feedback')}>ЗВОРОТНИЙ ЗВ'ЯЗОК</button>
@@ -1615,7 +2050,8 @@ const MainPage = () => {
         </div>
         <div id="mobile-menu" className={`mobile-menu ${menu ? 'open' : ''}`}>
           <a href="#professions" onClick={(e) => { e.preventDefault(); go('professions', 'nav_mob_professions'); }}>Професії</a>
-          <a href="#reviews" onClick={(e) => { e.preventDefault(); go('reviews', 'nav_mob_reviews'); }}>Відгуки</a>
+          <a href="#reviews" onClick={(e) => { e.preventDefault(); go('reviews', 'nav_mob_uni_reviews'); }}>Відгуки про ЗВО</a>
+          <a href="#platform-reviews" onClick={(e) => { e.preventDefault(); go('platform-reviews', 'nav_mob_platform_reviews'); }}>Відгуки про платформу</a>
           <a href="#faq" onClick={(e) => { e.preventDefault(); go('faq', 'nav_mob_faq'); }}>FAQ</a>
           <a href="#cta" onClick={(e) => { e.preventDefault(); go('cta', 'nav_mob_feedback'); }}>Зворотний зв'язок</a>
         </div>
@@ -1742,17 +2178,20 @@ const MainPage = () => {
           )}
         </section>
 
-        {/* ЧЕСНІ ВІДГУКИ + ПОШУК + СОРТУВАННЯ + СТАТИСТИКА */}
-        <section id="reviews" className="sec container" aria-labelledby="reviews-title">
+        {/* ============================================================
+            ОКРЕМА СЕКЦІЯ 1: ЧЕСНІ ВІДГУКИ ПРО ЗВО
+           ============================================================ */}
+        <section id="reviews" className="sec container" aria-labelledby="uni-reviews-title">
           <Reveal className="sec-title">
-            <h2 id="reviews-title">Чесні Відгуки про ЗВО</h2>
-            <p>Реальний досвід студентів щодо якості освіти та академічної доброчесності. Відгуки публікуються напряму без авто-модерації.</p>
+            <span className="sec-kicker">🏛️ Академічна доброчесність</span>
+            <h2 id="uni-reviews-title">Чесні Відгуки про ЗВО</h2>
+            <p>Реальний досвід студентів щодо якості освіти, викладачів та доброчесності в університетах. Відгуки публікуються напряму без авто-модерації.</p>
           </Reveal>
 
           <Reveal delay={0.08}>
             <div className="stats-strip">
-              <span className="stat-chip">⭐ Середня оцінка: <b>{reviewStats.avg} / 5</b></span>
-              <span className="stat-chip">💬 Всього відгуків: <b>{reviewStats.total}</b></span>
+              <span className="stat-chip">⭐ Середня оцінка ЗВО: <b>{uniReviewStats.avg} / 5</b></span>
+              <span className="stat-chip">🏛️ Відгуків про ЗВО: <b>{uniReviewStats.total}</b></span>
               <span className="stat-chip">🛡️ Антиспам-захист активний</span>
             </div>
 
@@ -1761,20 +2200,20 @@ const MainPage = () => {
                 <span className="search-ico" aria-hidden="true">🔎</span>
                 <input
                   type="search"
-                  value={reviewQuery}
-                  onChange={(e) => setReviewQuery(e.target.value)}
+                  value={uniReviewQuery}
+                  onChange={(e) => setUniReviewQuery(e.target.value)}
                   placeholder="Пошук за університетом, факультетом або текстом…"
-                  aria-label="Пошук відгуків"
+                  aria-label="Пошук відгуків про ЗВО"
                 />
-                {reviewQuery && (
-                  <button type="button" className="search-clear" onClick={() => setReviewQuery('')} aria-label="Очистити пошук відгуків">✕</button>
+                {uniReviewQuery && (
+                  <button type="button" className="search-clear" onClick={() => setUniReviewQuery('')} aria-label="Очистити пошук відгуків про ЗВО">✕</button>
                 )}
               </div>
               <select
                 className="sort-select"
-                value={reviewSort}
-                onChange={(e) => setReviewSort(e.target.value)}
-                aria-label="Сортування відгуків"
+                value={uniReviewSort}
+                onChange={(e) => setUniReviewSort(e.target.value)}
+                aria-label="Сортування відгуків про ЗВО"
               >
                 <option value="newest">Спочатку нові</option>
                 <option value="highest">Спочатку найвища оцінка</option>
@@ -1783,16 +2222,16 @@ const MainPage = () => {
             </div>
           </Reveal>
 
-          {filteredReviews.length === 0 ? (
+          {filteredUniReviews.length === 0 ? (
             <div className="empty-state">
-              <p>Відгуків за цим запитом не знайдено.</p>
-              <button type="button" className="btn btn-outline btn-sm" onClick={() => setReviewQuery('')}>Скинути пошук</button>
+              <p>Відгуків про ЗВО за цим запитом не знайдено.</p>
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => setUniReviewQuery('')}>Скинути пошук</button>
             </div>
           ) : (
             <div className="grid">
-              {filteredReviews.map((r, i) => (
+              {filteredUniReviews.map((r, i) => (
                 <Reveal key={r.id || `${r.name}-${r.date}-${i}`} delay={Math.min(i * 0.05, 0.25)}>
-                  <article className="review-card">
+                  <article className="review-card uni-card">
                     <div className="r-top">
                       <div className="r-ico" aria-hidden="true">🏛️</div>
                       <div className="r-ut">
@@ -1819,7 +2258,7 @@ const MainPage = () => {
                         <b>{r.name}</b>
                         {r.course && <span>{r.course}</span>}
                       </div>
-                      <span className="r-role">Студент</span>
+                      <span className="r-role">Про ЗВО</span>
                     </div>
                   </article>
                 </Reveal>
@@ -1831,17 +2270,114 @@ const MainPage = () => {
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => {
-                setSurveySentTicket(null);
-                setSurveyStep(1);
-                openModal('survey', null);
-              }}
+              onClick={() => openModal('uni_review', null)}
             >
-              ✍️ Залишити чесний відгук
+              ✍️ Залишити відгук про ЗВО
             </button>
             <button type="button" className="btn btn-outline" onClick={() => openForm('corruption')}>
               🚨 Повідомити про корупцію
             </button>
+          </div>
+        </section>
+
+        {/* ============================================================
+            ОКРЕМА СЕКЦІЯ 2: ВІДГУКИ ПРО ПЛАТФОРМУ «АБІТУРІЄНТ+»
+           ============================================================ */}
+        <section id="platform-reviews" className="sec sec-platform" aria-labelledby="platform-reviews-title">
+          <div className="container">
+            <Reveal className="sec-title">
+              <span className="sec-kicker platform-kicker">🚀 Досвід користувачів сервісу</span>
+              <h2 id="platform-reviews-title">Відгуки про платформу «Абітурієнт+»</h2>
+              <p>Враження абітурієнтів, батьків та світчерів про відеовізитки, зручність інтерфейсу, силабуси та роботу AI-ментора Харіка.</p>
+            </Reveal>
+
+            <Reveal delay={0.08}>
+              <div className="stats-strip">
+                <span className="stat-chip">⭐ Рейтинг платформи: <b>{platformReviewStats.avg} / 5</b></span>
+                <span className="stat-chip">💬 Відгуків про платформу: <b>{platformReviewStats.total}</b></span>
+                <span className="stat-chip">🔓 Публікація без цензури</span>
+              </div>
+
+              <div className="toolbar">
+                <div className="search-box">
+                  <span className="search-ico" aria-hidden="true">🔎</span>
+                  <input
+                    type="search"
+                    value={platformReviewQuery}
+                    onChange={(e) => setPlatformReviewQuery(e.target.value)}
+                    placeholder="Пошук у відгуках про платформу (напр. Харік, відео, зручність)…"
+                    aria-label="Пошук відгуків про платформу"
+                  />
+                  {platformReviewQuery && (
+                    <button type="button" className="search-clear" onClick={() => setPlatformReviewQuery('')} aria-label="Очистити пошук відгуків про платформу">✕</button>
+                  )}
+                </div>
+                <select
+                  className="sort-select"
+                  value={platformReviewSort}
+                  onChange={(e) => setPlatformReviewSort(e.target.value)}
+                  aria-label="Сортування відгуків про платформу"
+                >
+                  <option value="newest">Спочатку нові</option>
+                  <option value="highest">Спочатку найвища оцінка</option>
+                  <option value="lowest">Спочатку найнижча оцінка</option>
+                </select>
+              </div>
+            </Reveal>
+
+            {filteredPlatformReviews.length === 0 ? (
+              <div className="empty-state">
+                <p>Відгуків про платформу за цим запитом не знайдено.</p>
+                <button type="button" className="btn btn-outline btn-sm" onClick={() => setPlatformReviewQuery('')}>Скинути пошук</button>
+              </div>
+            ) : (
+              <div className="grid">
+                {filteredPlatformReviews.map((r, i) => (
+                  <Reveal key={r.id || `${r.name}-${r.date}-${i}`} delay={Math.min(i * 0.05, 0.25)}>
+                    <article className="review-card platform-card">
+                      <div className="r-top">
+                        <div className="r-ico platform-ico" aria-hidden="true">🚀</div>
+                        <div className="r-ut">
+                          <div className="r-name">{r.name}</div>
+                          {r.role && <div className="r-fac">{r.role}</div>}
+                        </div>
+                      </div>
+                      <div className="r-rating">
+                        <span className="r-stars" aria-label={`Оцінка ${r.rating} з 5`}>
+                          {'★'.repeat(Math.max(1, Math.min(5, r.rating)))}{'☆'.repeat(Math.max(0, 5 - r.rating))}
+                        </span>
+                        <b>{r.rating}.0</b>
+                        <span className="r-date">• {new Date(r.date).toLocaleDateString('uk-UA')}</span>
+                      </div>
+                      <p className="r-text">«{r.text}»</p>
+                      {r.tags && r.tags.length > 0 && (
+                        <ul className="r-tags">
+                          {r.tags.map((tag) => <li key={tag}>{tag}</li>)}
+                        </ul>
+                      )}
+                      <div className="r-author">
+                        <div className="r-ava" aria-hidden="true">{r.name.charAt(0).toUpperCase()}</div>
+                        <div className="r-who">
+                          <b>{r.name}</b>
+                          <span>Платформа «Абітурієнт+»</span>
+                        </div>
+                        <span className="r-role platform-role">Про платформу</span>
+                      </div>
+                    </article>
+                  </Reveal>
+                ))}
+              </div>
+            )}
+
+            <div className="center-row">
+              <button
+                type="button"
+                className="btn btn-yellow"
+                onClick={() => openModal('platform_survey', null)}
+              >
+                ⭐ Залишити відгук про платформу
+              </button>
+            </div>
           </div>
         </section>
 
@@ -2010,14 +2546,20 @@ const MainPage = () => {
         <p>© {new Date().getFullYear()} Платформа «Абітурієнт+». Усвідомлений вибір професії та доброчесна освіта.</p>
       </footer>
 
-      {/* МОДАЛЬНІ ВІКНА: ПРОФЕСІЯ, СИЛАБУС КУРСУ, ОПИТУВАННЯ/ВІДГУК */}
+      {/* МОДАЛЬНІ ВІКНА: ПРОФЕСІЯ, СИЛАБУС, ВІДГУК ПРО ЗВО, ВІДГУК ПРО ПЛАТФОРМУ */}
       {modal && (
         <div className="modal-overlay" role="presentation" onClick={() => setModal(null)}>
           <div
             className="modal-content"
             role="dialog"
             aria-modal="true"
-            aria-label={modal[0] === 'survey' ? 'Опитування та відгук' : modal[1]?.title}
+            aria-label={
+              modal[0] === 'uni_review'
+                ? 'Відгук про ЗВО'
+                : modal[0] === 'platform_survey'
+                  ? 'Опитування та відгук про платформу'
+                  : modal[1]?.title
+            }
             onClick={(e) => e.stopPropagation()}
           >
             <button ref={modalCloseRef} type="button" className="modal-close" onClick={() => setModal(null)} aria-label="Закрити вікно">✕</button>
@@ -2077,21 +2619,171 @@ const MainPage = () => {
               );
             })()}
 
-            {modal[0] === 'survey' && (
+            {/* ОКРЕМА МОДАЛКА 1: ВІДГУК ПРО ЗВО */}
+            {modal[0] === 'uni_review' && (
               <div className="m-body">
-                <h2>Чесний відгук та міні-опитування</h2>
-                <p>Допоможи іншим абітурієнтам обрати гідний ЗВО. Відгук публікується одразу після антиспам-перевірки.</p>
+                <div className="m-spec">🏛️ Розділ «Чесні відгуки про ЗВО»</div>
+                <h2>Залишити чесний відгук про ЗВО</h2>
+                <p>Поділися досвідом навчання у своєму університеті. Відгук одразу з’явиться в розділі про ЗВО після антиспам-перевірки.</p>
+
+                {uniReviewSentTicket ? (
+                  <div className="survey-done" role="status">
+                    <p style={{ marginBottom: '0.5rem', color: 'var(--primary-dark)' }}>
+                      🎉 Дякуємо! Ваш відгук про ЗВО вже опубліковано.
+                    </p>
+                    <p style={{ fontSize: '0.9rem', marginBottom: '1rem' }}>
+                      Номер запису: <b>{uniReviewSentTicket.ticketId}</b> ({uniReviewSentTicket.synced ? 'синхронізовано з базою' : 'збережено локально'}).
+                    </p>
+                    <button type="button" className="btn btn-primary" onClick={() => setModal(null)}>
+                      Переглянути відгуки про ЗВО
+                    </button>
+                  </div>
+                ) : (
+                  <div className="survey-wrap">
+                    {/* Honeypot */}
+                    <input
+                      className="hp-field"
+                      type="text"
+                      name="uni_website"
+                      tabIndex={-1}
+                      autoComplete="off"
+                      aria-hidden="true"
+                      value={uniReviewHoney}
+                      onChange={(e) => setUniReviewHoney(e.target.value)}
+                    />
+
+                    <input
+                      className="s-input"
+                      type="text"
+                      maxLength={140}
+                      placeholder="Назва університету (ЗВО) *"
+                      value={uniReviewData.uniName}
+                      aria-invalid={Boolean(uniReviewErrors.uniName)}
+                      onChange={(e) => {
+                        setUniField('uniName')(e.target.value);
+                        if (uniReviewErrors.uniName) setUniReviewErrors((er) => ({ ...er, uniName: '' }));
+                      }}
+                    />
+                    {uniReviewErrors.uniName && <div className="field-err-light" role="alert">{uniReviewErrors.uniName}</div>}
+
+                    <input
+                      className="s-input"
+                      type="text"
+                      maxLength={140}
+                      placeholder="Факультет / спеціальність (необов'язково)"
+                      value={uniReviewData.faculty}
+                      onChange={(e) => setUniField('faculty')(e.target.value)}
+                    />
+
+                    <input
+                      className="s-input"
+                      type="text"
+                      maxLength={60}
+                      placeholder="Курс або рік випуску (необов'язково)"
+                      value={uniReviewData.course}
+                      onChange={(e) => setUniField('course')(e.target.value)}
+                    />
+
+                    <input
+                      className="s-input"
+                      type="text"
+                      maxLength={80}
+                      placeholder="Ваше ім'я або псевдонім *"
+                      value={uniReviewData.userName}
+                      aria-invalid={Boolean(uniReviewErrors.userName)}
+                      onChange={(e) => {
+                        setUniField('userName')(e.target.value);
+                        if (uniReviewErrors.userName) setUniReviewErrors((er) => ({ ...er, userName: '' }));
+                      }}
+                    />
+                    {uniReviewErrors.userName && <div className="field-err-light" role="alert">{uniReviewErrors.userName}</div>}
+
+                    <div className="s-q">Оцінка ЗВО та академічної доброчесності *</div>
+                    {renderStars((val) => {
+                      setUniField('rating')(val);
+                      if (uniReviewErrors.rating) setUniReviewErrors((er) => ({ ...er, rating: '' }));
+                    }, uniReviewData.rating, 'Оцінка ЗВО')}
+                    {uniReviewErrors.rating && <div className="field-err-light" role="alert">{uniReviewErrors.rating}</div>}
+
+                    <div className="s-q">Що хочете відзначити? (до 4 тегів)</div>
+                    <div className="tag-picker">
+                      {UNI_TAG_OPTIONS.map((tag) => (
+                        <button
+                          key={tag}
+                          type="button"
+                          className={`tag-chip ${(uniReviewData.tags || []).includes(tag) ? 'active' : ''}`}
+                          onClick={() => toggleUniTag(tag)}
+                        >
+                          {tag}
+                        </button>
+                      ))}
+                    </div>
+
+                    <textarea
+                      className="s-textarea"
+                      rows={4}
+                      maxLength={1500}
+                      placeholder="Розкажіть чесно про навчання, викладачів, практику та прозорість оцінювання у ЗВО (мін. 15 символів) *"
+                      value={uniReviewData.reviewText}
+                      aria-invalid={Boolean(uniReviewErrors.reviewText)}
+                      onChange={(e) => {
+                        setUniField('reviewText')(e.target.value);
+                        if (uniReviewErrors.reviewText) setUniReviewErrors((er) => ({ ...er, reviewText: '' }));
+                      }}
+                    />
+                    {uniReviewErrors.reviewText && <div className="field-err-light" role="alert">{uniReviewErrors.reviewText}</div>}
+
+                    <div className="captcha-row light">
+                      <label className="captcha-q" htmlFor="uni-captcha">
+                        🛡️ Антиспам: {uniReviewCaptcha.a} + {uniReviewCaptcha.b} =
+                      </label>
+                      <input
+                        id="uni-captcha"
+                        className="s-input"
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={3}
+                        placeholder="?"
+                        value={uniReviewCaptchaInput}
+                        aria-invalid={Boolean(uniReviewErrors.captcha)}
+                        onChange={(e) => {
+                          setUniReviewCaptchaInput(e.target.value);
+                          if (uniReviewErrors.captcha) setUniReviewErrors((er) => ({ ...er, captcha: '' }));
+                        }}
+                      />
+                      <button type="button" className="captcha-refresh" onClick={() => setUniReviewCaptcha(Security.createCaptcha())}>
+                        Оновити
+                      </button>
+                    </div>
+                    {uniReviewErrors.captcha && <div className="field-err-light" role="alert">{uniReviewErrors.captcha}</div>}
+
+                    <div className="s-nav">
+                      <button type="button" className="btn btn-primary" disabled={uniReviewSubmitting} onClick={submitUniReview}>
+                        {uniReviewSubmitting ? 'Публікація…' : 'Опублікувати відгук про ЗВО'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ОКРЕМА МОДАЛКА 2: ОПИТУВАННЯ ТА ВІДГУК ПРО ПЛАТФОРМУ */}
+            {modal[0] === 'platform_survey' && (
+              <div className="m-body">
+                <div className="m-spec">🚀 Розділ «Відгуки про платформу»</div>
+                <h2>Відгук про платформу «Абітурієнт+»</h2>
+                <p>Оціни роботу нашого сервісу та допоможи зробити його зручнішим. Відгук публікується окремо від відгуків про ЗВО.</p>
 
                 {surveySentTicket ? (
                   <div className="survey-done" role="status">
                     <p style={{ marginBottom: '0.5rem', color: 'var(--primary-dark)' }}>
-                      🎉 Дякуємо! Ваш відгук вже опубліковано в загальній стрічці.
+                      🎉 Дякуємо! Ваш відгук про платформу вже опубліковано.
                     </p>
                     <p style={{ fontSize: '0.9rem', marginBottom: '1rem' }}>
                       Номер запису: <b>{surveySentTicket.ticketId}</b> ({surveySentTicket.synced ? 'синхронізовано з базою' : 'збережено локально'}).
                     </p>
                     <button type="button" className="btn btn-primary" onClick={() => setModal(null)}>
-                      Переглянути стрічку відгуків
+                      Переглянути відгуки про платформу
                     </button>
                   </div>
                 ) : (
@@ -2121,21 +2813,21 @@ const MainPage = () => {
                           question="1. Скільки часу ви провели на платформі?"
                           options={['До 2 хвилин', '2–5 хвилин', 'Більше 5 хвилин']}
                           value={surveyData.time}
-                          onChange={setField('time')}
+                          onChange={setSurveyField('time')}
                         />
                         <RadioGroup
                           name="device"
                           question="2. З якого пристрою ви користуєтесь сайтом?"
                           options={['Смартфон', 'Ноутбук / ПК', 'Планшет']}
                           value={surveyData.device}
-                          onChange={setField('device')}
+                          onChange={setSurveyField('device')}
                         />
                         <div className="s-q">3. Загальне враження від платформи</div>
-                        {renderStars('impression', surveyData.impression, 'Загальне враження')}
+                        {renderStars(setSurveyField('impression'), surveyData.impression, 'Загальне враження')}
                         <div className="s-q">4. Оцініть функціональність</div>
-                        {renderStars('functionality', surveyData.functionality, 'Функціональність')}
+                        {renderStars(setSurveyField('functionality'), surveyData.functionality, 'Функціональність')}
                         <div className="s-q">5. Оцініть зручність інтерфейсу</div>
-                        {renderStars('convenience', surveyData.convenience, 'Зручність')}
+                        {renderStars(setSurveyField('convenience'), surveyData.convenience, 'Зручність')}
 
                         <div className="s-nav">
                           <button type="button" className="btn btn-primary" disabled={!canGoNext1} onClick={() => setSurveyStep(2)}>
@@ -2149,38 +2841,38 @@ const MainPage = () => {
                       <div className="survey-block">
                         <RadioGroup
                           name="readOthers"
-                          question="6. Чи читали ви відгуки інших студентів?"
+                          question="6. Чи читали ви відгуки інших користувачів?"
                           options={['Так', 'Ні']}
                           value={surveyData.readOthers}
-                          onChange={setField('readOthers')}
+                          onChange={setSurveyField('readOthers')}
                         />
                         <RadioGroup
                           name="useful"
                           question="7. Чи була інформація на сайті корисною?"
                           options={['Так, дуже', 'Частково', 'Ні']}
                           value={surveyData.useful}
-                          onChange={setField('useful')}
+                          onChange={setSurveyField('useful')}
                         />
                         <RadioGroup
                           name="visitAgain"
                           question="8. Чи повернетесь на платформу знову?"
                           options={['Так', 'Можливо', 'Ні']}
                           value={surveyData.visitAgain}
-                          onChange={setField('visitAgain')}
+                          onChange={setSurveyField('visitAgain')}
                         />
                         <RadioGroup
                           name="integrityViewed"
-                          question="9. Чи цікавить вас тема академічної доброчесності?"
+                          question="9. Чи цікавить вас розділ академічної доброчесності ЗВО?"
                           options={['Так', 'Ні']}
                           value={surveyData.integrityViewed}
-                          onChange={setField('integrityViewed')}
+                          onChange={setSurveyField('integrityViewed')}
                         />
                         <RadioGroup
                           name="integrityImportant"
                           question="10. Наскільки важлива відсутність корупції при виборі ЗВО?"
                           options={['Критично важливо', 'Важливо', 'Не має значення']}
                           value={surveyData.integrityImportant}
-                          onChange={setField('integrityImportant')}
+                          onChange={setSurveyField('integrityImportant')}
                         />
 
                         <div className="s-nav">
@@ -2199,7 +2891,7 @@ const MainPage = () => {
                           question="11. Чи переглядали ви відеовізитки професій?"
                           options={['Так', 'Ні']}
                           value={surveyData.watchedVideo}
-                          onChange={setField('watchedVideo')}
+                          onChange={setSurveyField('watchedVideo')}
                         />
                         {surveyData.watchedVideo === 'Так' && (
                           <>
@@ -2209,45 +2901,16 @@ const MainPage = () => {
                               maxLength={120}
                               placeholder="Яку професію переглядали?"
                               value={surveyData.videoName}
-                              onChange={(e) => setField('videoName')(e.target.value)}
+                              onChange={(e) => setSurveyField('videoName')(e.target.value)}
                             />
                             <div className="s-q">Оцініть відеовізитку</div>
-                            {renderStars('videoRating', surveyData.videoRating, 'Оцінка відео')}
+                            {renderStars(setSurveyField('videoRating'), surveyData.videoRating, 'Оцінка відео')}
                           </>
                         )}
 
                         <div className="s-review">
-                          <h3>Ваш відгук про університет</h3>
-                          <input
-                            className="s-input"
-                            type="text"
-                            maxLength={140}
-                            placeholder="Назва університету (ЗВО) *"
-                            value={surveyData.uniName}
-                            aria-invalid={Boolean(surveyErrors.uniName)}
-                            onChange={(e) => {
-                              setField('uniName')(e.target.value);
-                              if (surveyErrors.uniName) setSurveyErrors((er) => ({ ...er, uniName: '' }));
-                            }}
-                          />
-                          {surveyErrors.uniName && <div className="field-err-light" role="alert">{surveyErrors.uniName}</div>}
+                          <h3>Ваш відгук про платформу «Абітурієнт+»</h3>
 
-                          <input
-                            className="s-input"
-                            type="text"
-                            maxLength={140}
-                            placeholder="Факультет / спеціальність (необов'язково)"
-                            value={surveyData.faculty}
-                            onChange={(e) => setField('faculty')(e.target.value)}
-                          />
-                          <input
-                            className="s-input"
-                            type="text"
-                            maxLength={60}
-                            placeholder="Курс або рік випуску (необов'язково)"
-                            value={surveyData.course}
-                            onChange={(e) => setField('course')(e.target.value)}
-                          />
                           <input
                             className="s-input"
                             type="text"
@@ -2256,21 +2919,48 @@ const MainPage = () => {
                             value={surveyData.userName}
                             aria-invalid={Boolean(surveyErrors.userName)}
                             onChange={(e) => {
-                              setField('userName')(e.target.value);
+                              setSurveyField('userName')(e.target.value);
                               if (surveyErrors.userName) setSurveyErrors((er) => ({ ...er, userName: '' }));
                             }}
                           />
                           {surveyErrors.userName && <div className="field-err-light" role="alert">{surveyErrors.userName}</div>}
 
+                          <select
+                            className="s-select"
+                            value={surveyData.userRole}
+                            onChange={(e) => setSurveyField('userRole')(e.target.value)}
+                            aria-label="Ваша роль"
+                          >
+                            <option value="Абітурієнт">Абітурієнт</option>
+                            <option value="Студент">Студент</option>
+                            <option value="Світчер (зміна професії)">Світчер (зміна професії)</option>
+                            <option value="Батьки абітурієнта">Батьки абітурієнта</option>
+                            <option value="Викладач / Ментор">Викладач / Ментор</option>
+                          </select>
+
+                          <div className="s-q">Що найбільше сподобалось на платформі? (до 4 тегів)</div>
+                          <div className="tag-picker">
+                            {PLATFORM_TAG_OPTIONS.map((tag) => (
+                              <button
+                                key={tag}
+                                type="button"
+                                className={`tag-chip ${(surveyData.tags || []).includes(tag) ? 'active' : ''}`}
+                                onClick={() => togglePlatformTag(tag)}
+                              >
+                                {tag}
+                              </button>
+                            ))}
+                          </div>
+
                           <textarea
                             className="s-textarea"
                             rows={4}
                             maxLength={1500}
-                            placeholder="Розкажіть чесно про навчання, викладачів та прозорість оцінювання (мін. 15 символів) *"
+                            placeholder="Розкажіть, чим допомогла платформа, що сподобалось або що варто покращити (мін. 15 символів) *"
                             value={surveyData.reviewText}
                             aria-invalid={Boolean(surveyErrors.reviewText)}
                             onChange={(e) => {
-                              setField('reviewText')(e.target.value);
+                              setSurveyField('reviewText')(e.target.value);
                               if (surveyErrors.reviewText) setSurveyErrors((er) => ({ ...er, reviewText: '' }));
                             }}
                           />
@@ -2303,8 +2993,8 @@ const MainPage = () => {
 
                         <div className="s-nav">
                           <button type="button" className="btn btn-outline" onClick={() => setSurveyStep(2)}>← Назад</button>
-                          <button type="button" className="btn btn-primary" disabled={surveySubmitting} onClick={submitSurvey}>
-                            {surveySubmitting ? 'Публікація…' : 'Опублікувати відгук'}
+                          <button type="button" className="btn btn-yellow" disabled={surveySubmitting} onClick={submitPlatformSurvey}>
+                            {surveySubmitting ? 'Публікація…' : 'Опублікувати відгук про платформу'}
                           </button>
                         </div>
                       </div>
