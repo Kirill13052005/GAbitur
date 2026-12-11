@@ -1177,7 +1177,7 @@ class ErrorBoundary extends Component {
   }
 
   render() {
-    if (this.statAssistante.hasError) {
+    if (this.state?.hasError) {
       return (
         <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '2rem', fontFamily: 'Montserrat, sans-serif', background: '#EAF2F0', color: '#1D2D2A', textAlign: 'center' }}>
           <div style={{ maxWidth: 480, background: '#fff', padding: '2.5rem', borderRadius: 24, boxShadow: '0 20px 50px rgba(16,64,60,0.15)' }}>
@@ -1474,7 +1474,7 @@ const Assistant = React.memo(({ lang, onOpen, onForm }) => {
 
   const [open, setOpen] = useState(false);
   const [dd, setDd] = useState(false);
-const [aiBadge, setAiBadge] = useState('Groq AI');
+  const [aiBadge, setAiBadge] = useState('Groq AI');
   const [msgs, setMsgs] = useState(() => [{ from: 'bot', text: th.welcome, kb: mainMenu }]);
   const [val, setVal] = useState('');
   const [busy, setBusy] = useState(false);
