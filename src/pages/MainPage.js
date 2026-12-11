@@ -1236,7 +1236,12 @@ const ToastStack = React.memo(({ toasts, onClose }) => (
 ));
 
 const Mascot = ({ className = '' }) => (
-  <div className={`mascot-sprite ${className}`} style={{ backgroundImage: `url(${mascotPhoto})` }} role="img" aria-label="Маскот Харік" />
+  <img
+    src={mascotPhoto}
+    alt="Маскот Харік"
+    className={`mascot-img ${className}`}
+    draggable="false"
+  />
 );
 
 const Accordion = React.memo(({ faqs }) => {
@@ -1307,7 +1312,7 @@ const AdPopup = React.memo(({ open, lang, onClose, onBuyAdFree, onPlaceAd }) => 
         <button type="button" className="ad-close" onClick={onClose} aria-label={t.close}>✕</button>
         <div className="ad-visual">
           <span className="ad-badge">{t.badge}</span>
-          <img src={mascotPhoto} alt="Харік" className="ad-mascot-img" />
+          <Mascot className="ad-mascot-img" />
         </div>
         <div className="ad-body">
           <h3>{t.caption}</h3>
@@ -1942,9 +1947,9 @@ main:focus { outline: none; }
 .ai-fab:hover { transform: scale(1.08) rotate(-4deg); }
 .ai-fab.hidden { opacity: 0; pointer-events: none; transform: scale(0.5); }
 .ai-fab-circle { width: 100%; height: 100%; border-radius: 50%; overflow: hidden; display: flex; align-items: center; justify-content: center; background: radial-gradient(circle at 50% 35%, #ffffff 0%, #dcebe7 100%); }
-.mascot-img { width: 100%; height: 100%; display: block; object-fit: cover; object-position: center 15%; pointer-events: none; user-select: none; }
-.fab-img { transform: scale(1.08); transform-origin: center 20%; }
-.ava-img { transform: scale(1.12); transform-origin: center 18%; }
+.mascot-img { width: 100%; height: 100%; display: block; object-fit: cover; object-position: 50% 10%; pointer-events: none; user-select: none; }
+.fab-img { transform: scale(1.85); transform-origin: 50% 14%; }
+.ava-img { transform: scale(1.85); transform-origin: 50% 14%; }
 .mascot-fallback { font-size: 2rem; line-height: 1; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; }
 .ping { position: absolute; top: 2px; right: 2px; width: 15px; height: 15px; background: var(--secondary); border: 2px solid #fff; border-radius: 50%; z-index: 3; }
 .ping::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--secondary); animation: ping 2s infinite; }
