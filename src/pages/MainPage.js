@@ -1100,37 +1100,7 @@ const cleanAiText = (txt = '') => txt
   .replace(/^#+\s+/gm, '')
   .trim();
 
-const buildGeminiUrl = (model, key) => {
-  const m = encodeURIComponent(model);
-  const k = encodeURIComponent(key);
-  if (key.startsWith('AQ.')) {
-    return `https://aiplatform.googleapis.com/v1/publishers/google/models/${m}:generateContent?key=${k}`;
-  }
-  return `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${k}`;
-};
 
-const toGeminiContents = (messages) => {
-  const mapped = messages
-    .map((m) => ({
-      role: m.role === 'user' ? 'user' : 'model',
-      text: String(m.content || '').trim()
-    }))
-    .filter((m) => m.text);
-
-  const firstUser = mapped.findIndex((m) => m.role === 'user');
-  if (firstUser === -1) return [];
-
-  const result = [];
-  for (const item of mapped.slice(firstUser)) {
-    const prev = result[result.length - 1];
-    if (prev && prev.role === item.role) {
-      prev.parts[0].text += `\n${item.text}`;
-    } else {
-      result.push({ role: item.role, parts: [{ text: item.text }] });
-    }
-  }
-  return result;
-};
 
 const HarikAI = {
   async send(history, lang) {
