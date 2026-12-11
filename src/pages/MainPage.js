@@ -14,16 +14,8 @@ const supabaseKey = process.env.REACT_APP_SUPABASE_PUBLISHABLE_KEY || 'sb_publis
 const IS_LOCALHOST = typeof window !== 'undefined'
   && ['localhost', '127.0.0.1'].includes(window.location.hostname);
 
-const GEMINI_API_KEY = (process.env.REACT_APP_GEMINI_API_KEY || '').trim();
-const GEMINI_MODEL = [
-  (process.env.REACT_APP_GEMINI_MODEL || 'gemini-2.5-flash').trim(),
-  'gemini-2.0-flash'
-];
-const OPENAI_API_KEY = (process.env.REACT_APP_OPENAI_API_KEY || '').trim();
-const OPENAI_MODEL = (process.env.REACT_APP_OPENAI_MODEL || 'gpt-4o-mini').trim();
-
-// На localhost не шлём запрос на /api/harik-chat (чтобы не было 404 при npm start)
-const AI_PROXY_URL = process.env.REACT_APP_AI_API_URL || (IS_LOCALHOST ? '' : '/api/harik-chat');
+const AI_PROXY_URL = process.env.REACT_APP_AI_API_URL
+  || (IS_LOCALHOST ? 'https://g-abitur.vercel.app/api/harik-chat' : '/api/harik-chat');
 const SUPPORT_EMAIL = 'support@abiturient-plus.ua';
 const PLATFORM_REVIEW_MARKER = 'Платформа «Абітурієнт+»';
 
@@ -1145,85 +1137,26 @@ const HarikAI = {
     const systemPrompt = buildHarikSystemPrompt(lang);
     const recentHistory = history.slice(-10);
 
-    // 1. Серверний проксі (працює після деплою на Vercel)
-    if (AI_PROXY_URL) {
-      try {
-        const res = await fetchWithTimeout(AI_PROXY_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ messages: recentHistory, lang, systemPrompt })
-        });
-        if (res.ok) {
-          const data = await res.json();
-          const reply = cleanAiText(data?.reply || '');
-          if (reply) return { reply, open: data?.open, provider: data?.provider || 'Gemini' };
-        }
-      } catch (e) {
-        console.warn('Proxy недоступний:', e);
-      }
+    const res = await fetchWithTimeout(AI_PROXY_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: recentHistory, lang, systemPrompt })
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      console.warn(`Groq proxy -> ${res.status}:`, data);
+      throw new Error(data?.error || `HTTP ${res.status}`);
     }
 
-    // 2. Google Gemini / Vertex AI
-    if (GEMINI_API_KEY) {
-      const contents = toGeminiContents(recentHistory);
-      for (const model of [...new Set(GEMINI_MODEL)]) {
-        try {
-          const res = await fetchWithTimeout(buildGeminiUrl(model, GEMINI_API_KEY), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: systemPrompt }] },
-              contents,
-              generationConfig: { temperature: 0.7, maxOutputTokens: 450 }
-            })
-          });
+    const reply = cleanAiText(data?.reply || '');
+    if (!reply) throw new Error('Groq returned empty reply');
 
-          if (res.ok) {
-            const data = await res.json();
-            const reply = cleanAiText(data?.candidates?.[0]?.content?.parts?.[0]?.text || '');
-            if (reply) return { reply, provider: 'Gemini' };
-          } else {
-            const errText = await res.text().catch(() => '');
-            console.warn(`Gemini (${model}) -> ${res.status}:`, errText);
-            if (res.status !== 404) break;
-          }
-        } catch (e) {
-          console.warn(`Gemini (${model}) помилка:`, e);
-        }
-      }
-    }
-
-    // 3. OpenAI (резерв)
-    if (OPENAI_API_KEY) {
-      try {
-        const res = await fetchWithTimeout('https://api.openai.com/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${OPENAI_API_KEY}`
-          },
-          body: JSON.stringify({
-            model: OPENAI_MODEL,
-            messages: [{ role: 'system', content: systemPrompt }, ...recentHistory],
-            temperature: 0.7,
-            max_tokens: 450
-          })
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          const reply = cleanAiText(data?.choices?.[0]?.message?.content || '');
-          if (reply) return { reply, provider: 'OpenAI' };
-        } else {
-          const errText = await res.text().catch(() => '');
-          console.warn(`OpenAI -> ${res.status}:`, errText);
-        }
-      } catch (e) {
-        console.warn('OpenAI помилка:', e);
-      }
-    }
-
-    throw new Error('Gemini and OpenAI are unavailable');
+    return {
+      reply,
+      open: data?.open,
+      provider: data?.provider || 'Groq'
+    };
   }
 };
 /* ============================================================
@@ -1244,7 +1177,7 @@ class ErrorBoundary extends Component {
   }
 
   render() {
-    if (this.state.hasError) {
+    if (this.statAssistante.hasError) {
       return (
         <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '2rem', fontFamily: 'Montserrat, sans-serif', background: '#EAF2F0', color: '#1D2D2A', textAlign: 'center' }}>
           <div style={{ maxWidth: 480, background: '#fff', padding: '2.5rem', borderRadius: 24, boxShadow: '0 20px 50px rgba(16,64,60,0.15)' }}>
@@ -1541,10 +1474,11 @@ const Assistant = React.memo(({ lang, onOpen, onForm }) => {
 
   const [open, setOpen] = useState(false);
   const [dd, setDd] = useState(false);
-  const [aiBadge, setAiBadge] = useState('Gemini • OpenAI');
+const [aiBadge, setAiBadge] = useState('Groq AI');
   const [msgs, setMsgs] = useState(() => [{ from: 'bot', text: th.welcome, kb: mainMenu }]);
   const [val, setVal] = useState('');
   const [busy, setBusy] = useState(false);
+  
   const end = useRef(null);
 
   useEffect(() => {
