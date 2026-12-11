@@ -1,36 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
-/* ============================================================================
-   ADMIN PANEL «Абітурієнт +» — A/B-тест, аналітика, відгуки
-   ----------------------------------------------------------------------------
-   Файл містить 2 частини:
-   1) TRACKING  — track(), initTracking(), trackValuesBlock() — пишуть події в Supabase
-   2) ADMIN     — default export <AdminPanel/> — читає events + reviews і рахує метрики
 
-   ЯК ПІДКЛЮЧИТИ — див. інструкцію в кінці файлу (коментар INTEGRATION).
-
-   SQL (виконати один раз в Supabase → SQL Editor):
-
-   create table if not exists events (
-     id bigint generated always as identity primary key,
-     created_at timestamptz default now(),
-     user_id text, session_id text, ab_variant text, event_name text,
-     params jsonb default '{}'::jsonb,
-     utm_source text, utm_medium text, utm_campaign text, utm_content text,
-     device text, page text
-   );
-   alter table events enable row level security;
-   create policy "anyone can insert events" on events for insert to anon, authenticated with check (true);
-   create policy "only admins read events"  on events for select to authenticated using (true);
-
-   -- щоб відгуки теж ділились по варіантах:
-   alter table reviews add column if not exists ab_variant text;
-   -- і щоб admin бачив ВСІ відгуки (вони вже читаються публічно на сайті):
-   --   у reviews має бути select-policy (вона у вас, ймовірно, вже є).
-
-   Адмін-користувача створіть у Supabase → Authentication → Users (email + пароль).
-   ============================================================================ */
 
 const supabaseUrl = process.env.REACT_APP_SUPABASE_URL || 'https://kecltjjcdobidhigmhfd.supabase.co';
 const supabaseKey = process.env.REACT_APP_SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_9mjyl5UWYQThAxr5gpO28g_Onhjp29N';
