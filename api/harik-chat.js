@@ -1,11 +1,16 @@
 // api/harik-chat.js (Vercel Serverless Function)
 
-const TIMEOUT_MS = 12000;
+const TIMEOUT_MS = 10000;
 
 const cleanText = (txt = '') => String(txt)
   .replace(/\*\*(.*?)\*\*/g, '$1')
   .replace(/__(.*?)__/g, '$1')
   .replace(/^#+\s+/gm, '')
+  .trim();
+
+const cleanKey = (val = '') => String(val)
+  .trim()
+  .replace(/^['"]+|['"]+$/g, '')
   .trim();
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = TIMEOUT_MS) {
@@ -18,14 +23,20 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = TIMEOUT_MS) {
   }
 }
 
-function buildGeminiUrl(model, key) {
+function getGeminiEndpoints(model, key) {
   const safeModel = encodeURIComponent(model);
   const safeKey = encodeURIComponent(key);
-  // Ключ Vertex AI (AQ....) vs Google AI Studio (AIza...)
-  if (key.startsWith('AQ.')) {
-    return `https://aiplatform.googleapis.com/v1/publishers/google/models/${safeModel}:generateContent?key=${safeKey}`;
-  }
-  return `https://generativelanguage.googleapis.com/v1beta/models/${safeModel}:generateContent?key=${safeKey}`;
+
+  const vertex = {
+    name: 'vertex',
+    url: `https://aiplatform.googleapis.com/v1/publishers/google/models/${safeModel}:generateContent?key=${safeKey}`
+  };
+  const aiStudio = {
+    name: 'aistudio',
+    url: `https://generativelanguage.googleapis.com/v1beta/models/${safeModel}:generateContent?key=${safeKey}`
+  };
+
+  return key.startsWith('AQ.') ? [vertex, aiStudio] : [aiStudio];
 }
 
 function normalizeMessages(messages) {
@@ -72,39 +83,49 @@ async function askGemini(messages, systemPrompt, apiKey) {
     ])
   ];
 
-  let lastError = 'Gemini failed';
+  const attemptErrors = [];
 
   for (const model of models) {
-    const res = await fetchWithTimeout(buildGeminiUrl(model, apiKey), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
-        contents,
-        generationConfig: {
-          temperature: 0.7,
-          maxOutputTokens: 450
-        }
-      })
-    });
+    const endpoints = getGeminiEndpoints(model, apiKey);
+    let saw404 = false;
 
-    if (res.ok) {
-      const data = await res.json();
-      const reply = cleanText(data?.candidates?.[0]?.content?.parts?.[0]?.text || '');
-      if (reply) return reply;
-      lastError = `Gemini (${model}) returned empty reply`;
-      continue;
+    for (const ep of endpoints) {
+      const res = await fetchWithTimeout(ep.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
+          contents,
+          generationConfig: {
+            temperature: 0.7,
+            maxOutputTokens: 1024
+          }
+        })
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        const reply = cleanText(data?.candidates?.[0]?.content?.parts?.[0]?.text || '');
+        if (reply) return reply;
+        attemptErrors.push(`Gemini [${ep.name}] (${model}) returned empty reply`);
+        continue;
+      }
+
+      const errBody = await res.text().catch(() => '');
+      const msg = `Gemini [${ep.name}] (${model}) HTTP ${res.status}: ${errBody.slice(0, 800)}`;
+      console.error(msg);
+      attemptErrors.push(msg);
+
+      if (res.status === 404) saw404 = true;
     }
 
-    const errBody = await res.text().catch(() => '');
-    lastError = `Gemini (${model}) HTTP ${res.status}: ${errBody.slice(0, 200)}`;
-    console.error(lastError);
-
-    // Якщо 404 (модель недоступна для цього ключа) — пробуємо наступну модель
-    if (res.status !== 404) break;
+    // Якщо жоден ендпоінт не повернув 404 — проблема в ключі/правах, другу модель не пробуємо
+    if (!saw404) break;
   }
 
-  throw new Error(lastError);
+  const err = new Error(attemptErrors[0] || 'Gemini failed');
+  err.details = attemptErrors;
+  throw err;
 }
 
 async function askOpenAI(messages, systemPrompt, apiKey) {
@@ -130,7 +151,7 @@ async function askOpenAI(messages, systemPrompt, apiKey) {
 
   if (!res.ok) {
     const errBody = await res.text().catch(() => '');
-    const errMsg = `OpenAI (${model}) HTTP ${res.status}: ${errBody.slice(0, 200)}`;
+    const errMsg = `OpenAI (${model}) HTTP ${res.status}: ${errBody.slice(0, 400)}`;
     console.error(errMsg);
     throw new Error(errMsg);
   }
@@ -170,8 +191,8 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: 'Messages array is required' });
   }
 
-  const geminiKey = (process.env.GEMINI_API_KEY || process.env.REACT_APP_GEMINI_API_KEY || '').trim();
-  const openaiKey = (process.env.OPENAI_API_KEY || process.env.REACT_APP_OPENAI_API_KEY || '').trim();
+  const geminiKey = cleanKey(process.env.GEMINI_API_KEY || process.env.REACT_APP_GEMINI_API_KEY);
+  const openaiKey = cleanKey(process.env.OPENAI_API_KEY || process.env.REACT_APP_OPENAI_API_KEY);
 
   const errors = [];
 
@@ -181,7 +202,11 @@ export default async function handler(req, res) {
       const reply = await askGemini(messages, systemPrompt, geminiKey);
       return res.status(200).json({ reply, provider: 'Gemini' });
     } catch (e) {
-      errors.push(e.message);
+      if (Array.isArray(e.details)) {
+        errors.push(...e.details);
+      } else {
+        errors.push(e.message);
+      }
     }
   } else {
     errors.push('GEMINI_API_KEY is not set');
@@ -199,8 +224,17 @@ export default async function handler(req, res) {
     errors.push('OPENAI_API_KEY is not set');
   }
 
+  const keyType = !geminiKey
+    ? 'empty'
+    : geminiKey.startsWith('AQ.')
+      ? 'AQ'
+      : geminiKey.startsWith('AIza')
+        ? 'AIza'
+        : 'unknown';
+
   return res.status(503).json({
     error: 'Both Gemini and OpenAI are unavailable',
+    geminiKeyMeta: { type: keyType, length: geminiKey.length },
     details: errors
   });
 }
